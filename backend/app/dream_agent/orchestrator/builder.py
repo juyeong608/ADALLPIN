@@ -7,7 +7,7 @@ Reference: docs/specs/ARCHITECTURE.md#Graph
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.graph.graph import CompiledGraph
+from langgraph.graph.state import CompiledStateGraph
 
 from app.core.logging import get_logger
 from app.dream_agent.cognitive.cognitive_node import cognitive_node
@@ -87,7 +87,7 @@ def build_graph(config: OrchestratorConfig = default_config) -> StateGraph:
 
 async def create_agent(
     config: OrchestratorConfig = default_config,
-) -> CompiledGraph:
+) -> CompiledStateGraph:
     """컴파일된 에이전트 생성
 
     Args:
@@ -117,10 +117,10 @@ async def create_agent(
 
 
 # Agent singleton
-_agent: CompiledGraph | None = None
+_agent: CompiledStateGraph | None = None
 
 
-async def get_agent() -> CompiledGraph:
+async def get_agent() -> CompiledStateGraph:
     """Agent 싱글톤 반환"""
     global _agent
 

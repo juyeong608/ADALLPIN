@@ -198,6 +198,7 @@ dependencies = [
     "webdriver-manager>=4.0.2",
     "lightgbm>=4.6.0",
     "duckduckgo-search>=7.0.0",
+    "structlog>=25.5.0",
 ]
 
 
