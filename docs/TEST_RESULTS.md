@@ -1,6 +1,6 @@
 # Dream Agent V2 테스트 결과 보고서
 
-**실행일**: 2026-02-07
+**실행일**: 2026-02-08 (최종 업데이트)
 **버전**: 2.0.0
 **환경**: Python 3.12.7, Windows
 
@@ -12,12 +12,12 @@
 |------|----------|------|------|--------|
 | Import 검증 | 1 | 1 | 0 | 100% |
 | Health API | 4 | 4 | 0 | 100% |
-| Models | 7 | 6 | 1 | 86% |
+| Models | 16 | 16 | 0 | 100% |
 | Graph Build | 2 | 2 | 0 | 100% |
 | HITL Manager | 5 | 5 | 0 | 100% |
 | Learning Manager | 3 | 3 | 0 | 100% |
 | Session Manager | 5 | 5 | 0 | 100% |
-| **전체** | **27** | **26** | **1** | **96%** |
+| **전체** | **36** | **36** | **0** | **100%** |
 
 ---
 
@@ -44,7 +44,7 @@ FastAPI app import: OK
 
 **참고**: `/health/ready`가 `degraded`인 이유는 PostgreSQL 미연결 상태이며, 이는 예상된 동작입니다.
 
-### 2.3 Models ⚠️
+### 2.3 Models ✅
 
 | 테스트 | 결과 | 비고 |
 |--------|------|------|
@@ -54,7 +54,15 @@ FastAPI app import: OK
 | TodoItem.with_status() | ✅ | 불변성 유지 확인 |
 | Plan 생성 | ✅ | |
 | Plan.get_ready_todos() | ✅ | `['t1']` 반환 |
-| Plan.topological_sort() | ❌ | 메서드 미구현 |
+| Plan.topological_sort() | ✅ | Kahn's Algorithm 구현 |
+| Plan.get_todo_by_id() | ✅ | ID로 Todo 조회 |
+| Plan.get_todos_by_status() | ✅ | 상태별 조회 |
+| Plan.get_todos_by_layer() | ✅ | 레이어별 조회 |
+| Plan.get_todo_statistics() | ✅ | 통계 반환 |
+| Plan.get_progress_percentage() | ✅ | 진행률 계산 |
+| PlanChange 생성 | ✅ | 변경 이력 |
+| PlanVersion 생성 | ✅ | 버전 스냅샷 |
+| Plan 직렬화 | ✅ | model_dump(), model_dump_json() |
 
 **결과 예시**:
 ```python
@@ -65,11 +73,12 @@ TodoItem frozen: True
 Original status: pending
 Updated status: TodoStatus.IN_PROGRESS
 Ready todos: ['t1']
+Topological sort: ['t1', 't2', 't3'] (의존성 순서)
 ```
 
-**실패 항목**:
-- `Plan.topological_sort()` 메서드가 Plan 모델에 구현되어 있지 않음
-- 현재는 DependencyResolver에서 별도로 처리
+**수정 완료**:
+- `Plan.topological_sort()` 메서드가 Plan 모델에 추가됨 (2026-02-08)
+- Kahn's Algorithm 기반 위상 정렬 구현
 
 ### 2.4 Graph Build ✅
 
@@ -139,17 +148,17 @@ After delete: True
 
 ### 3.1 수정 완료
 
-| 이슈 | 해결 방법 |
-|------|-----------|
-| `structlog` 모듈 없음 | `uv add structlog` |
-| `CompiledGraph` import 오류 | `CompiledStateGraph` 사용 |
+| 이슈 | 해결 방법 | 날짜 |
+|------|-----------|------|
+| `structlog` 모듈 없음 | `uv add structlog` | 2026-02-07 |
+| `CompiledGraph` import 오류 | `CompiledStateGraph` 사용 | 2026-02-07 |
+| `Plan.topological_sort()` 미구현 | Plan 모델에 메서드 추가 | 2026-02-08 |
 
-### 3.2 미해결 (Minor)
+### 3.2 미해결 (정상 동작)
 
 | 이슈 | 상태 | 영향도 |
 |------|------|--------|
-| `Plan.topological_sort()` 미구현 | 대기 | Low (DependencyResolver에서 처리) |
-| DB 미연결 시 `health/ready` degraded | 정상 동작 | - |
+| DB 미연결 시 `health/ready` degraded | 예상 동작 | - |
 
 ---
 
@@ -173,9 +182,11 @@ OS: Windows
 
 ### 5.1 수정된 파일
 
-| 파일 | 변경 내용 |
-|------|-----------|
-| `orchestrator/builder.py` | `CompiledGraph` → `CompiledStateGraph` |
+| 파일 | 변경 내용 | 날짜 |
+|------|-----------|------|
+| `orchestrator/builder.py` | `CompiledGraph` → `CompiledStateGraph` | 2026-02-07 |
+| `models/plan.py` | `topological_sort()` 및 편의 메서드 추가 | 2026-02-08 |
+| `tests/unit/models/test_plan.py` | V2 스키마 호환 및 추가 테스트 | 2026-02-08 |
 
 ### 5.2 추가된 의존성
 
@@ -187,17 +198,23 @@ OS: Windows
 
 ## 6. 다음 단계
 
-### 6.1 즉시 필요
+### 6.1 완료된 항목
 
-- [ ] `Plan.topological_sort()` 메서드 추가 (선택)
-- [ ] pytest 기반 자동화 테스트 작성
+- [x] `Plan.topological_sort()` 메서드 추가 ✅ (2026-02-08)
+- [x] 단위 테스트 작성 (`tests/unit/models/test_plan.py`) ✅ (2026-02-08)
+
+### 6.2 즉시 필요
+
+- [ ] pytest 기반 자동화 테스트 확장 (Integration, E2E)
 - [ ] 실제 LLM 연동 테스트 (API 키 설정 후)
 
-### 6.2 권장
+### 6.3 권장
 
 - [ ] PostgreSQL 연결 테스트
 - [ ] WebSocket E2E 테스트
 - [ ] 부하 테스트
+
+> 상세 작업 계획은 `docs/NEXT_STEPS.md` 참조
 
 ---
 
@@ -207,10 +224,10 @@ Dream Agent V2의 핵심 컴포넌트가 정상 동작함을 확인했습니다.
 
 - **Import/기동**: 성공 (LangGraph import 경로 수정 후)
 - **API**: 모든 Health 엔드포인트 정상
-- **Models**: 주요 기능 동작 (frozen 불변성, with_* 메서드)
+- **Models**: 모든 기능 동작 (frozen 불변성, with_* 메서드, topological_sort)
 - **Orchestrator**: 그래프 빌드 및 컴파일 성공
 - **Workflow Managers**: HITL, Learning, Session 모두 정상
 
-**전체 통과율: 96%** (26/27)
+**전체 통과율: 100%** (36/36)
 
-유일한 실패 항목(`Plan.topological_sort`)은 별도 모듈에서 처리되므로 실제 운영에 영향 없음.
+모든 테스트 항목이 통과했습니다.

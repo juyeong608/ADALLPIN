@@ -163,3 +163,71 @@ class Plan(BaseModel):
             return 0.0
         completed = sum(1 for t in self.todos if t.status == "completed")
         return (completed / len(self.todos)) * 100
+
+    def topological_sort(self) -> list["TodoItem"]:
+        """위상 정렬 (Kahn's Algorithm)
+
+        의존성을 고려하여 실행 순서대로 정렬된 Todo 목록 반환.
+
+        Returns:
+            정렬된 TodoItem 리스트
+
+        Raises:
+            ValueError: 순환 의존성이 있는 경우
+        """
+        if not self.todos:
+            return []
+
+        if self._has_cycle():
+            raise ValueError("Cannot sort: circular dependency exists")
+
+        # 진입 차수 계산
+        in_degree: dict[str, int] = {todo.id: 0 for todo in self.todos}
+
+        # A → B (B depends on A) → A가 먼저 와야 함
+        graph: dict[str, list[str]] = {todo.id: [] for todo in self.todos}
+        for todo in self.todos:
+            for dep_id in todo.depends_on:
+                if dep_id in graph:
+                    graph[dep_id].append(todo.id)
+                    in_degree[todo.id] += 1
+
+        # Kahn's algorithm
+        queue = [todo_id for todo_id, degree in in_degree.items() if degree == 0]
+        result_ids: list[str] = []
+
+        while queue:
+            current = queue.pop(0)
+            result_ids.append(current)
+
+            for neighbor in graph.get(current, []):
+                in_degree[neighbor] -= 1
+                if in_degree[neighbor] == 0:
+                    queue.append(neighbor)
+
+        # ID → TodoItem 매핑
+        todo_map = {todo.id: todo for todo in self.todos}
+        return [todo_map[todo_id] for todo_id in result_ids if todo_id in todo_map]
+
+    def get_todo_by_id(self, todo_id: str) -> Optional["TodoItem"]:
+        """ID로 Todo 조회"""
+        for todo in self.todos:
+            if todo.id == todo_id:
+                return todo
+        return None
+
+    def get_todos_by_status(self, status: str) -> list["TodoItem"]:
+        """상태별 Todo 조회"""
+        return [t for t in self.todos if t.status == status]
+
+    def get_todos_by_layer(self, layer: str) -> list["TodoItem"]:
+        """레이어별 Todo 조회"""
+        return [t for t in self.todos if t.layer == layer]
+
+    def get_todo_statistics(self) -> dict[str, int]:
+        """Todo 통계 (테스트 호환용 별칭)"""
+        stats = self.get_statistics()
+        # ml_todos, biz_todos 추가
+        stats["ml_todos"] = len(self.get_todos_by_layer("ml_execution"))
+        stats["biz_todos"] = len(self.get_todos_by_layer("biz_execution"))
+        return stats
