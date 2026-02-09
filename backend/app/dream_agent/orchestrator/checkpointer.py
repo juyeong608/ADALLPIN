@@ -4,7 +4,10 @@ AsyncPostgresSaver 설정
 Reference: docs/specs/DB_SCHEMA.md#Checkpointer
 """
 
-from typing import Optional
+import asyncio
+import platform
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator, Optional
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
@@ -13,36 +16,31 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Global checkpointer instance
-_checkpointer: Optional[AsyncPostgresSaver] = None
+
+# Windows에서 SelectorEventLoop 사용 필요
+if platform.system() == "Windows":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
-async def get_checkpointer() -> AsyncPostgresSaver:
-    """AsyncPostgresSaver 인스턴스 반환
+@asynccontextmanager
+async def get_checkpointer() -> AsyncGenerator[AsyncPostgresSaver, None]:
+    """AsyncPostgresSaver 컨텍스트 매니저
 
-    Returns:
+    Usage:
+        async with get_checkpointer() as checkpointer:
+            graph = builder.compile(checkpointer=checkpointer)
+            await graph.ainvoke(...)
+
+    Yields:
         초기화된 AsyncPostgresSaver 인스턴스
     """
-    global _checkpointer
+    logger.info("Initializing AsyncPostgresSaver...")
 
-    if _checkpointer is None:
-        logger.info("Initializing AsyncPostgresSaver...")
-        _checkpointer = AsyncPostgresSaver.from_conn_string(
-            settings.DATABASE_URL
-        )
-        # 테이블 자동 생성
-        await _checkpointer.setup()
+    async with AsyncPostgresSaver.from_conn_string(
+        settings.CHECKPOINT_DB_URI
+    ) as checkpointer:
+        await checkpointer.setup()
         logger.info("AsyncPostgresSaver initialized successfully")
+        yield checkpointer
 
-    return _checkpointer
-
-
-async def close_checkpointer() -> None:
-    """Checkpointer 연결 종료"""
-    global _checkpointer
-
-    if _checkpointer is not None:
-        # AsyncPostgresSaver doesn't have explicit close method
-        # Connection pool handles cleanup
-        _checkpointer = None
-        logger.info("Checkpointer connection closed")
+    logger.info("Checkpointer connection closed")

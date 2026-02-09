@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     DATABASE_POOL_SIZE: int = 10
     DATABASE_MAX_OVERFLOW: int = 20
 
+    # === Checkpoint Database (LangGraph) ===
+    CHECKPOINT_DB_URI: str = "postgresql://postgres:postgres@localhost:5432/dream_agent"
+
     # === Redis (Optional) ===
     REDIS_URL: Optional[str] = None
 
