@@ -1,7 +1,7 @@
 # Dream Agent V2 - 다음 작업 계획서
 
-**작성일**: 2026-02-08
-**현재 상태**: Phase 1-5 구현 완료, 테스트 통과율 100%
+**작성일**: 2026-02-09 (업데이트)
+**현재 상태**: Option A 완료, 테스트 통과율 100% (57/57)
 
 ---
 
@@ -12,50 +12,47 @@
 | Phase | 내용 | 상태 |
 |-------|------|------|
 | Phase 1 | Foundation (디렉토리, State, Models, Graph) | ✅ 완료 |
-| Phase 2 | Layer 구현 (Cognitive, Planning, Execution, Response) | ✅ 뼈대 완료 |
+| Phase 2 | Layer 구현 (Cognitive, Planning, Execution, Response) | ✅ 완료 |
 | Phase 3 | HITL (interrupt, Pause/Resume, Plan Editor) | ✅ 완료 |
 | Phase 4 | Learning (TraceLogger, FeedbackCollector, Export) | ✅ 완료 |
 | Phase 5 | Production (Session, Error Handling, Health) | ✅ 완료 |
 
-### 1.2 테스트 현황
+### 1.2 Option A 완료 (테스트 우선 접근) - 2026-02-09
+
+| 작업 | 상태 | 비고 |
+|------|------|------|
+| Integration 테스트 작성 | ✅ 완료 | 21개 테스트 |
+| LLM 연동 테스트 | ✅ 완료 | OpenAI GPT-4o |
+| PostgreSQL 연결 테스트 | ✅ 완료 | Checkpointer 연동 |
+
+### 1.3 테스트 현황
 
 | 구분 | 통과 | 실패 | 통과율 |
 |------|------|------|--------|
-| 전체 | 36 | 0 | 100% |
+| Unit Tests | 36 | 0 | 100% |
+| Integration Tests | 21 | 0 | 100% |
+| **전체** | **57** | **0** | **100%** |
 
 ---
 
-## 2. 다음 작업 후보
+## 2. 다음 작업 후보 (선택 사항)
 
-아래 작업들 중에서 **사용자가 우선순위를 선택**해야 합니다.
-
-### 2.1 테스트 확장 (권장)
+### 2.1 추가 테스트 (선택)
 
 | 작업 | 설명 | 우선순위 |
 |------|------|----------|
-| Integration 테스트 | 레이어 간 연동 테스트 | High |
-| E2E 테스트 | 전체 파이프라인 시나리오 테스트 | High |
+| E2E 시나리오 테스트 확장 | 더 많은 시나리오 커버 | Low |
 | API 테스트 | FastAPI 엔드포인트 테스트 | Medium |
 | WebSocket 테스트 | 실시간 통신 테스트 | Medium |
+| 부하 테스트 | 동시 요청 처리 | Low |
 
-**필요 파일**:
-```
-tests/
-├── integration/
-│   ├── test_cognitive_planning.py
-│   ├── test_planning_execution.py
-│   └── test_full_pipeline.py
-└── e2e/
-    └── test_scenarios.py
-```
+### 2.2 실제 연동 (완료됨)
 
-### 2.2 실제 연동 테스트
-
-| 작업 | 요구사항 | 우선순위 |
-|------|----------|----------|
-| LLM 연동 | API 키 설정 (OpenAI/Anthropic) | High |
-| PostgreSQL 연동 | DB 서버 실행 | Medium |
-| Redis 연동 | Redis 서버 실행 (선택) | Low |
+| 작업 | 요구사항 | 상태 |
+|------|----------|------|
+| LLM 연동 | API 키 설정 (OpenAI) | ✅ 완료 |
+| PostgreSQL 연동 | DB 서버 실행 | ✅ 완료 |
+| Redis 연동 | Redis 서버 실행 (선택) | ⬜ 미진행 |
 
 **필요 설정**:
 ```bash
