@@ -87,19 +87,25 @@ def build_graph(config: OrchestratorConfig = default_config) -> StateGraph:
 
 async def create_agent(
     config: OrchestratorConfig = default_config,
+    checkpointer: Any = None,
 ) -> CompiledStateGraph:
     """컴파일된 에이전트 생성
 
     Args:
         config: 오케스트레이터 설정
+        checkpointer: 외부에서 전달된 checkpointer (선택)
 
     Returns:
         컴파일된 LangGraph 에이전트
+
+    Note:
+        checkpointer 없이 호출하면 메모리 기반으로 동작 (테스트/개발용)
+        프로덕션에서는 get_checkpointer() context manager와 함께 사용:
+
+        async with get_checkpointer() as checkpointer:
+            agent = await create_agent(checkpointer=checkpointer)
     """
     logger.info("Creating agent...")
-
-    # Get checkpointer
-    checkpointer = await get_checkpointer()
 
     # Build and compile graph
     graph = build_graph(config)
@@ -111,17 +117,26 @@ async def create_agent(
     logger.info(
         "Agent created successfully",
         interrupt_before=config.interrupt_before,
+        has_checkpointer=checkpointer is not None,
     )
 
     return agent
 
 
-# Agent singleton
+# Agent singleton (checkpointer 없는 기본 버전)
 _agent: CompiledStateGraph | None = None
 
 
 async def get_agent() -> CompiledStateGraph:
-    """Agent 싱글톤 반환"""
+    """Agent 싱글톤 반환 (checkpointer 없음 - 개발/테스트용)
+
+    프로덕션에서 checkpointer가 필요한 경우:
+
+        async with get_checkpointer() as checkpointer:
+            graph = build_graph()
+            agent = graph.compile(checkpointer=checkpointer)
+            result = await agent.ainvoke(...)
+    """
     global _agent
 
     if _agent is None:

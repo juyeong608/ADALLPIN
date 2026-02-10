@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "json"  # json, text
 
     # === CORS ===
-    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000", "null", "*"]
 
 
 # Singleton

@@ -8,10 +8,7 @@ from app.dream_agent.orchestrator.builder import (
     create_agent,
     get_agent,
 )
-from app.dream_agent.orchestrator.checkpointer import (
-    close_checkpointer,
-    get_checkpointer,
-)
+from app.dream_agent.orchestrator.checkpointer import get_checkpointer
 from app.dream_agent.orchestrator.config import OrchestratorConfig, default_config
 
 __all__ = [
@@ -19,7 +16,6 @@ __all__ = [
     "create_agent",
     "get_agent",
     "get_checkpointer",
-    "close_checkpointer",
     "OrchestratorConfig",
     "default_config",
 ]

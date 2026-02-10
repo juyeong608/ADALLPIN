@@ -13,7 +13,6 @@ from api.middleware import setup_error_handlers
 from api.routes import agent_router, health_router, hitl_router
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
-from app.dream_agent.orchestrator import close_checkpointer, get_checkpointer
 
 logger = get_logger(__name__)
 
@@ -36,22 +35,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Setup logging
     setup_logging()
 
-    # Initialize checkpointer
-    try:
-        await get_checkpointer()
-        logger.info("Checkpointer initialized")
-    except Exception as e:
-        logger.error("Failed to initialize checkpointer", error=str(e))
-        # Continue without checkpointer for now
+    # Note: Checkpointer is now managed per-request via context manager
+    # See: orchestrator/checkpointer.py
 
     yield
 
     # === Shutdown ===
     logger.info("Shutting down application")
-
-    # Close checkpointer
-    await close_checkpointer()
-
     logger.info("Application shutdown complete")
 
 
