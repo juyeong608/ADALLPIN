@@ -55,6 +55,7 @@ def build_graph(config: OrchestratorConfig = default_config) -> StateGraph:
         route_after_cognitive,
         {
             "planning": config.node_planning,
+            "response": config.node_response,  # clarification 케이스를 위한 직접 경로 추가
             "__end__": END,
         },
     )
@@ -123,23 +124,37 @@ async def create_agent(
     return agent
 
 
-# Agent singleton (checkpointer 없는 기본 버전)
+# Agent singleton with checkpointer
 _agent: CompiledStateGraph | None = None
+_checkpointer_context = None
+_last_config_hash = None
 
 
 async def get_agent() -> CompiledStateGraph:
-    """Agent 싱글톤 반환 (checkpointer 없음 - 개발/테스트용)
+    """Agent 싱글톤 반환 (checkpointer 포함)
 
-    프로덕션에서 checkpointer가 필요한 경우:
-
-        async with get_checkpointer() as checkpointer:
-            graph = build_graph()
-            agent = graph.compile(checkpointer=checkpointer)
-            result = await agent.ainvoke(...)
+    프로덕션 및 개발 모두에서 checkpointer를 사용합니다.
     """
-    global _agent
+    global _agent, _checkpointer_context, _last_config_hash
 
-    if _agent is None:
-        _agent = await create_agent()
+    # Config가 변경되었는지 확인
+    current_config_hash = hash(str(default_config.interrupt_before))
+
+    if _agent is None or _last_config_hash != current_config_hash:
+        # 기존 checkpointer 정리
+        if _checkpointer_context is not None:
+            try:
+                await _checkpointer_context.__aexit__(None, None, None)
+            except:
+                pass
+
+        # Create checkpointer context
+        _checkpointer_context = get_checkpointer()
+        checkpointer = await _checkpointer_context.__aenter__()
+
+        # Create agent with checkpointer
+        _agent = await create_agent(checkpointer=checkpointer)
+        _last_config_hash = current_config_hash
+        logger.info("Agent created with checkpointer", interrupt_before=default_config.interrupt_before)
 
     return _agent
