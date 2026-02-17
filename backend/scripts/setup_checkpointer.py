@@ -15,6 +15,7 @@ import asyncio
 import sys
 import platform
 from pathlib import Path
+from urllib.parse import urlparse
 
 # Windows 호환성: SelectorEventLoop 사용 (psycopg async 요구사항)
 if platform.system() == "Windows":
@@ -22,25 +23,36 @@ if platform.system() == "Windows":
 
 import psycopg
 from psycopg import sql
+from dotenv import load_dotenv
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 # 프로젝트 루트를 path에 추가
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
+# .env 파일 로드
+load_dotenv(project_root / ".env")
+
+import os
 
 # ========================================
-# 설정
+# .env에서 설정 읽기
 # ========================================
-POSTGRES_HOST = "localhost"
-POSTGRES_PORT = 5432
-POSTGRES_USER = "postgres"
-POSTGRES_PASSWORD = "Jmlee0507"
-DATABASE_NAME = "dream_agent"
+CHECKPOINT_DB_URI = os.getenv(
+    "CHECKPOINT_DB_URI",
+    "postgresql://postgres:postgres@localhost:5432/dream_agent",
+)
 
-# 연결 문자열
+# URI에서 호스트/포트/유저/DB명 파싱
+_parsed = urlparse(CHECKPOINT_DB_URI)
+POSTGRES_HOST = _parsed.hostname or "localhost"
+POSTGRES_PORT = _parsed.port or 5432
+POSTGRES_USER = _parsed.username or "postgres"
+POSTGRES_PASSWORD = _parsed.password or ""
+DATABASE_NAME = (_parsed.path or "/dream_agent").lstrip("/")
+
+# admin 연결 문자열 (postgres 기본 DB에 연결하여 CREATE DATABASE 수행)
 ADMIN_CONN_STRING = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/postgres"
-CHECKPOINT_DB_URI = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{DATABASE_NAME}"
 
 
 def create_database():
@@ -112,12 +124,13 @@ async def setup_checkpoint_tables():
 
 def print_env_config():
     """
-    .env 파일에 추가할 설정 출력.
+    현재 사용된 .env 설정 출력.
     """
-    print(f"\n[3/3] .env 파일에 다음 설정을 추가하세요:")
+    print(f"\n[3/3] 현재 .env 설정:")
     print("=" * 60)
-    print(f"# Checkpoint Database (LangGraph AsyncPostgresSaver)")
-    print(f"CHECKPOINT_DB_URI={CHECKPOINT_DB_URI}")
+    print(f"  CHECKPOINT_DB_URI={CHECKPOINT_DB_URI}")
+    print(f"  Host={POSTGRES_HOST}, Port={POSTGRES_PORT}")
+    print(f"  User={POSTGRES_USER}, Database={DATABASE_NAME}")
     print("=" * 60)
 
 
