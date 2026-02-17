@@ -24,6 +24,7 @@ import uvicorn
 from app.core.config import settings
 
 if __name__ == "__main__":
+    print(f"\n  moaDREAM server starting at http://localhost:{settings.PORT}\n")
     uvicorn.run(
         "api.main:app",
         host=settings.HOST,
