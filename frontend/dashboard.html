@@ -617,6 +617,10 @@
             console.log('WS Message:', msg);
 
             switch (msg.type) {
+                case 'connected':
+                    addSystemMessage(`Connected to session: ${msg.data.session_id}`);
+                    break;
+
                 case 'layer_start':
                     updateLayerStatus(msg.data.layer, 'active', 'Processing...');
                     pipelineSpinner.style.display = 'block';
@@ -656,6 +660,14 @@
                     updateTodoList(msg.data.todos || []);
                     break;
 
+                case 'agent_started':
+                    addSystemMessage('Agent processing started...');
+                    break;
+
+                case 'agent_completed':
+                    addSystemMessage('Agent processing completed');
+                    break;
+
                 default:
                     console.log('Unknown message type:', msg.type);
             }
@@ -675,7 +687,9 @@
             if (statusEl) {
                 statusEl.textContent = text;
                 statusEl.classList.remove('active', 'completed');
-                statusEl.classList.add(status);
+                if (status && status !== '') {
+                    statusEl.classList.add(status);
+                }
             }
         }
 

@@ -4,10 +4,13 @@ Main application entry point
 """
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from api.middleware import setup_error_handlers
 from api.routes import agent_router, health_router, hitl_router
@@ -71,6 +74,19 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(agent_router, prefix="/api")
     app.include_router(hitl_router, prefix="/api")
+
+    # Static files - frontend dashboard
+    frontend_path = Path(__file__).parent.parent.parent / "frontend"
+    if frontend_path.exists():
+        app.mount("/static", StaticFiles(directory=str(frontend_path)), name="static")
+
+        # Root route - serve dashboard
+        @app.get("/")
+        async def read_root():
+            dashboard_file = frontend_path / "dashboard.html"
+            if dashboard_file.exists():
+                return FileResponse(str(dashboard_file))
+            return {"message": "Dashboard not found"}
 
     return app
 
