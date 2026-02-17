@@ -78,9 +78,9 @@ Dream Agent V2의 에러 코드 체계입니다. 일관된 에러 형식과 코�
 {
   "error": {
     "code": "VALIDATION_MISSING_FIELD",
-    "message": "필수 필드가 누락되었습니다: user_input",
+    "message": "필수 필드가 누락되었습니다: message",
     "details": {
-      "field": "user_input",
+      "field": "message",
       "required": true
     },
     "recoverable": true,
