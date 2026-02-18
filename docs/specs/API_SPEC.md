@@ -75,10 +75,10 @@ POST /api/agent/run
 **Request:**
 ```json
 {
-  "user_input": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
+  "message": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
   "language": "ko",
   "session_id": "optional_session_id",
-  "options": {
+  "config": {
     "auto_approve_plan": false,
     "skip_hitl": false,
     "max_execution_time_sec": 300
@@ -127,9 +127,9 @@ POST /api/agent/run-async
 **Request:**
 ```json
 {
-  "user_input": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
+  "message": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
   "language": "ko",
-  "options": {
+  "config": {
     "auto_approve_plan": false
   }
 }
@@ -159,7 +159,7 @@ POST /api/agent/stream
 **Request:**
 ```json
 {
-  "user_input": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
+  "message": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
   "language": "ko"
 }
 ```
@@ -271,7 +271,7 @@ GET /api/sessions
       {
         "id": "sess_abc123",
         "status": "completed",
-        "user_input": "라네즈 리뷰 분석...",
+        "message": "라네즈 리뷰 분석...",
         "created_at": "2026-02-06T10:00:00Z",
         "completed_at": "2026-02-06T10:05:00Z"
       }
@@ -300,7 +300,7 @@ GET /api/sessions/{session_id}
     "id": "sess_abc123",
     "status": "completed",
     "language": "ko",
-    "user_input": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
+    "message": "라네즈 리뷰 분석해서 인사이트 뽑아줘",
     "cognitive_result": {
       "intent": {...},
       "entities": [...]

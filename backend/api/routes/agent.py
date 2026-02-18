@@ -219,32 +219,38 @@ async def _run_agent_background(
         config = {"configurable": {"thread_id": session_id}}
 
         # Execute with streaming
-        async for event in agent.astream_events(initial_state, config=config, version="v2"):
-            event_type = event.get("event")
+        response_result = {}
+        final_state = {}
 
-            # 레이어 시작/완료 이벤트 전송
-            if event_type == "on_chain_start":
-                name = event.get("name", "")
-                if name.endswith("_node"):
-                    layer = name.replace("_node", "")
-                    await connection_manager.send_message(
-                        session_id,
-                        create_layer_start(layer, session_id),
-                    )
+        async for chunk in agent.astream(initial_state, config=config):
+            # 각 노드의 실행 결과를 처리
+            for node_name, node_output in chunk.items():
+                if node_name == "__end__":
+                    continue
 
-            elif event_type == "on_chain_end":
-                name = event.get("name", "")
-                if name.endswith("_node"):
-                    layer = name.replace("_node", "")
-                    output = event.get("data", {}).get("output", {})
-                    await connection_manager.send_message(
-                        session_id,
-                        create_layer_complete(layer, output, session_id),
-                    )
+                # 노드 시작 알림
+                await connection_manager.send_message(
+                    session_id,
+                    create_layer_start(node_name.replace("_node", "").replace("node", ""), session_id),
+                )
 
-        # 최종 결과 조회
-        final_state = await agent.aget_state(config)
-        response_result = final_state.values.get("response_result", {})
+                # response_result 캡처
+                if node_output and isinstance(node_output, dict):
+                    if "response_result" in node_output:
+                        response_result = node_output.get("response_result", {})
+
+                    # 최종 상태 업데이트
+                    final_state.update(node_output)
+
+                # 노드 완료 알림
+                await connection_manager.send_message(
+                    session_id,
+                    create_layer_complete(node_name.replace("_node", "").replace("node", ""), node_output, session_id),
+                )
+
+        # response_result가 없으면 final_state에서 시도
+        if not response_result and final_state:
+            response_result = final_state.get("response_result", {})
 
         # 완료 메시지 전송
         await connection_manager.send_message(

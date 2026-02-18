@@ -10,7 +10,7 @@ from app.dream_agent.states.agent_state import AgentState
 
 def route_after_cognitive(
     state: AgentState,
-) -> Literal["planning", "__end__"]:
+) -> Literal["planning", "response", "__end__"]:
     """Cognitive 후 라우팅
 
     Args:
@@ -23,12 +23,28 @@ def route_after_cognitive(
     if state.get("error"):
         return "__end__"
 
-    # 명확화 필요 시 (HITL로 처리됨)
+    # 명확화 필요 시 처리
     cognitive_result = state.get("cognitive_result", {})
-    if cognitive_result.get("requires_clarification"):
-        # interrupt()로 처리되므로 여기 도달하면 명확화 완료된 상태
-        pass
 
+    # 디버깅 로그 추가
+    from app.core.logging import get_logger
+    logger = get_logger(__name__)
+    logger.info(
+        "Router after cognitive",
+        has_cognitive_result=bool(cognitive_result),
+        requires_clarification=cognitive_result.get("requires_clarification"),
+    )
+
+    if cognitive_result.get("requires_clarification"):
+        # HITL 구현 전: 바로 response로 이동하여 clarification question 반환
+        logger.info("Routing to response due to clarification")
+        return "response"
+
+        # TODO: HITL 구현 후 아래 주석 해제
+        # interrupt()로 처리되므로 여기 도달하면 명확화 완료된 상태
+        # pass
+
+    logger.info("Routing to planning")
     return "planning"
 
 

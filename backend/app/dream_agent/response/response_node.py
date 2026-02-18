@@ -54,6 +54,41 @@ async def response_node(state: AgentState) -> Command[Any]:
     formatter = ResponseFormatter()
 
     try:
+        # Clarification 케이스 먼저 처리
+        if cognitive_result.get("requires_clarification"):
+            # Clarification question을 직접 응답으로 반환
+            from app.dream_agent.models import ResponsePayload
+
+            clarification_question = cognitive_result.get("clarification_question", "어떤 도움을 드릴까요?")
+
+            response = ResponsePayload(
+                format="text",
+                text=clarification_question,
+                summary="명확화 필요",
+                attachments=[],
+                next_actions=[],
+                metadata={
+                    "requires_clarification": True,
+                    "processing_time_ms": (time.time() - start_time) * 1000,
+                }
+            )
+
+            output = ResponseOutput(
+                response=response,
+                report_paths=[],
+            )
+
+            logger.info(
+                "Response node completed with clarification",
+                session_id=session_id,
+                clarification_question=clarification_question,
+            )
+
+            return Command(
+                update={"response_result": output.model_dump()},
+                goto=END,
+            )
+
         # Intent 복원
         intent = _restore_intent(cognitive_result)
 

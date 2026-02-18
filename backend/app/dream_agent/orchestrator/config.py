@@ -12,7 +12,8 @@ class OrchestratorConfig:
 
     # Interrupt points (HITL)
     interrupt_before: list[str] = field(
-        default_factory=lambda: ["planning"]  # Plan 생성 후 승인 대기
+        default_factory=lambda: []  # 일단 비활성화 (HITL 구현 후 활성화)
+        # default_factory=lambda: ["planning"]  # Plan 생성 후 승인 대기
     )
 
     # Recursion limit (무한 루프 방지)
