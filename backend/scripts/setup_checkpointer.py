@@ -4,12 +4,8 @@ Checkpoint Database Setup Script
 PostgreSQL 데이터베이스 생성 및 LangGraph AsyncPostgresSaver 테이블 셋업.
 
 사용법:
-<<<<<<< HEAD
     cd backend
     uv run python -m scripts.setup_checkpointer
-=======
-    python -m backend.scripts.setup_checkpointer
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
 
 참고:
     - langgraph-checkpoint-postgres 3.0+ 기준
@@ -20,10 +16,6 @@ import asyncio
 import sys
 import platform
 from pathlib import Path
-<<<<<<< HEAD
-=======
-from urllib.parse import urlparse
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
 
 # Windows 호환성: SelectorEventLoop 사용 (psycopg async 요구사항)
 if platform.system() == "Windows":
@@ -31,7 +23,6 @@ if platform.system() == "Windows":
 
 import psycopg
 from psycopg import sql
-<<<<<<< HEAD
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 # 프로젝트 루트를 path에 추가
@@ -61,39 +52,6 @@ ADMIN_CONN_STRING = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES
 if CHECKPOINT_DB_URI is None:
     CHECKPOINT_DB_URI = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{DATABASE_NAME}"
 
-=======
-from dotenv import load_dotenv
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
-# 프로젝트 루트를 path에 추가
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
-
-# .env 파일 로드
-load_dotenv(project_root / ".env")
-
-import os
-
-# ========================================
-# .env에서 설정 읽기
-# ========================================
-CHECKPOINT_DB_URI = os.getenv(
-    "CHECKPOINT_DB_URI",
-    "postgresql://postgres:postgres@localhost:5432/dream_agent",
-)
-
-# URI에서 호스트/포트/유저/DB명 파싱
-_parsed = urlparse(CHECKPOINT_DB_URI)
-POSTGRES_HOST = _parsed.hostname or "localhost"
-POSTGRES_PORT = _parsed.port or 5432
-POSTGRES_USER = _parsed.username or "postgres"
-POSTGRES_PASSWORD = _parsed.password or ""
-DATABASE_NAME = (_parsed.path or "/dream_agent").lstrip("/")
-
-# admin 연결 문자열 (postgres 기본 DB에 연결하여 CREATE DATABASE 수행)
-ADMIN_CONN_STRING = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/postgres"
-
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
 
 def create_database():
     """
@@ -143,11 +101,7 @@ async def setup_checkpoint_tables():
     CREATE INDEX CONCURRENTLY 문제를 피할 수 있습니다.
     """
     print(f"\n[2/3] 체크포인트 테이블 생성 중...")
-<<<<<<< HEAD
     print(f"      연결 URI: {CHECKPOINT_DB_URI[:50]}...")
-=======
-    print(f"      연결: {DATABASE_NAME}@{POSTGRES_HOST}")
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
 
     try:
         # from_conn_string을 사용하여 autocommit 설정이 올바르게 적용되도록 함
@@ -168,22 +122,12 @@ async def setup_checkpoint_tables():
 
 def print_env_config():
     """
-<<<<<<< HEAD
     .env 파일에 추가할 설정 출력.
     """
     print(f"\n[3/3] .env 파일에 다음 설정을 확인/추가하세요:")
     print("=" * 60)
     print(f"# Checkpoint Database (LangGraph AsyncPostgresSaver)")
     print(f"CHECKPOINT_DB_URI={CHECKPOINT_DB_URI}")
-=======
-    현재 사용된 .env 설정 출력.
-    """
-    print(f"\n[3/3] 현재 .env 설정:")
-    print("=" * 60)
-    print(f"  CHECKPOINT_DB_URI={CHECKPOINT_DB_URI}")
-    print(f"  Host={POSTGRES_HOST}, Port={POSTGRES_PORT}")
-    print(f"  User={POSTGRES_USER}, Database={DATABASE_NAME}")
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
     print("=" * 60)
 
 
@@ -214,11 +158,7 @@ def verify_setup():
 async def main():
     """메인 실행 함수"""
     print("=" * 60)
-<<<<<<< HEAD
     print("Dream Agent V2 - Checkpoint Database Setup")
-=======
-    print("LangGraph Checkpoint Database Setup")
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
     print("=" * 60)
 
     # 1. 데이터베이스 생성
@@ -233,11 +173,7 @@ async def main():
     # 4. 환경 설정 안내
     print_env_config()
 
-<<<<<<< HEAD
     print("\n셋업 완료!")
-=======
-    print("\n✓ 셋업 완료!")
->>>>>>> 0d7a9f13f6cde93a044028558d685aa66fe9feed
 
 
 if __name__ == "__main__":
