@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, WebSocket
 
 from api.schemas.request import AgentRunRequest
 from api.schemas.response import AgentRunAsyncResponse, AgentRunResponse
-from api.websocket import get_connection_manager, get_websocket_handler
+from api.websocket import get_connection_manager
 from app.core.errors import AgentError
 from app.core.logging import get_logger
 from app.dream_agent.orchestrator import get_agent
@@ -194,13 +194,6 @@ async def _run_agent_background(
     language: str,
 ) -> None:
     """백그라운드 에이전트 실행"""
-    from api.websocket import (
-        create_complete,
-        create_error,
-        create_layer_complete,
-        create_layer_start,
-    )
-
     connection_manager = get_connection_manager()
 
     try:
@@ -229,9 +222,14 @@ async def _run_agent_background(
                     continue
 
                 # 노드 시작 알림
-                await connection_manager.send_message(
+                layer_name = node_name.replace("_node", "").replace("node", "")
+                await connection_manager.send_json(
                     session_id,
-                    create_layer_start(node_name.replace("_node", "").replace("node", ""), session_id),
+                    {
+                        "type": "layer_start",
+                        "layer": layer_name,
+                        "session_id": session_id
+                    }
                 )
 
                 # response_result 캡처
@@ -243,9 +241,14 @@ async def _run_agent_background(
                     final_state.update(node_output)
 
                 # 노드 완료 알림
-                await connection_manager.send_message(
+                await connection_manager.send_json(
                     session_id,
-                    create_layer_complete(node_name.replace("_node", "").replace("node", ""), node_output, session_id),
+                    {
+                        "type": "layer_complete",
+                        "layer": layer_name,
+                        "output": node_output,
+                        "session_id": session_id
+                    }
                 )
 
         # response_result가 없으면 final_state에서 시도
@@ -253,9 +256,13 @@ async def _run_agent_background(
             response_result = final_state.get("response_result", {})
 
         # 완료 메시지 전송
-        await connection_manager.send_message(
+        await connection_manager.send_json(
             session_id,
-            create_complete(response_result, session_id),
+            {
+                "type": "complete",
+                "result": response_result,
+                "session_id": session_id
+            }
         )
 
         _async_sessions[session_id]["status"] = "completed"
@@ -269,9 +276,9 @@ async def _run_agent_background(
         _async_sessions[session_id]["status"] = "failed"
         _async_sessions[session_id]["error"] = str(e)
 
-        await connection_manager.send_message(
+        await connection_manager.send_json(
             session_id,
-            create_error("E5003", str(e), session_id),
+            {"type": "error", "error": str(e), "session_id": session_id}
         )
 
 
@@ -286,5 +293,32 @@ async def websocket_endpoint(
         websocket: WebSocket 연결
         session_id: 세션 ID
     """
-    handler = get_websocket_handler()
-    await handler.handle_connection(websocket, session_id)
+    connection_manager = get_connection_manager()
+    await connection_manager.connect(websocket, session_id)
+
+    try:
+        # 연결 성공 메시지 전송
+        await connection_manager.send_json(
+            session_id,
+            {
+                "type": "connected",
+                "session_id": session_id,
+                "message": "WebSocket connected successfully"
+            }
+        )
+
+        # 메시지 수신 대기 (주로 ping/pong용)
+        while True:
+            try:
+                data = await websocket.receive_json()
+                # 간단한 ping/pong 처리
+                if data.get("type") == "ping":
+                    await websocket.send_json({"type": "pong"})
+            except Exception as e:
+                logger.debug(f"WebSocket receive error: {e}")
+                break
+
+    except Exception as e:
+        logger.error(f"WebSocket error for session {session_id}: {e}")
+    finally:
+        connection_manager.disconnect(session_id)
