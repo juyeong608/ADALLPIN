@@ -11,7 +11,6 @@ const NotifList = ({ onClose }: { onClose: () => void }) => {
   const items = useSelector((state: RootState) =>
     state.hitl.items.filter(i => i.status === 'pending' || i.status === 'delayed')
   );
-  const navigate = useNavigate();
 
   const urgencyStyle = (urgency: string) => {
     if (urgency === 'critical') return 'border-l-4 border-l-red-500 bg-red-50/30';
@@ -54,7 +53,7 @@ const NotifList = ({ onClose }: { onClose: () => void }) => {
         ))
       )}
       <div
-        onClick={() => { navigate('/hitl'); onClose(); }}
+        onClick={() => { onClose(); window.location.href = '/hitl'; }}
         className="px-4 py-3 text-center text-sm text-blue-600 font-medium cursor-pointer hover:bg-blue-50"
       >
         HITL 센터에서 전체 보기 →
@@ -65,7 +64,6 @@ const NotifList = ({ onClose }: { onClose: () => void }) => {
 
 export const TopBar: React.FC = () => {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
   const { selectedClient, clientList } = useSelector((state: RootState) => state.campaign);
   const pendingCount = useSelector(selectPendingCount);
   const [showDropdown, setShowDropdown] = React.useState(false);

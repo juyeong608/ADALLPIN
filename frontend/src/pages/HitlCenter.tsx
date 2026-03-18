@@ -145,7 +145,6 @@ export const HitlCenter: React.FC = () => {
   ];
 
   const getTypeIcon = (type: string) => {
-    const iconClass = "w-8 h-8";
     const colors = {
       creative: 'bg-blue-100 text-blue-600',
       budget: 'bg-amber-100 text-amber-600',

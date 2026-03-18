@@ -3,7 +3,7 @@ import { useSelector } from 'react-redux';
 import { RootState } from '../app/store';
 import { Badge } from '../components/common/Badge';
 import { ProgressBar } from '../components/common/ProgressBar';
-import { RefreshCw, TrendingUp, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 
 export const CreativeAnalysis: React.FC = () => {
   const { creatives, abTestResults } = useSelector((state: RootState) => state.creative);
