@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 
 // NotifList 인라인 컴포넌트
 const NotifList = ({ onClose }: { onClose: () => void }) => {
+  const navigate = useNavigate();
   const items = useSelector((state: RootState) =>
     state.hitl.items.filter(i => i.status === 'pending' || i.status === 'delayed')
   );
