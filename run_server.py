@@ -25,11 +25,13 @@ from app.core.config import settings
 
 if __name__ == "__main__":
     print(f"\n  moaDREAM server starting at http://localhost:{settings.PORT}\n")
+    print(f"  Debug mode: {settings.DEBUG}")
+    print(f"  Backend path: {backend_path}")
     uvicorn.run(
         "api.main:app",
         host=settings.HOST,
         port=settings.PORT,
         reload=settings.DEBUG,
-        reload_dirs=["backend", "frontend"] if settings.DEBUG else None,  # .venv 제외
-        log_level="info",
+        reload_dirs=[str(backend_path)] if settings.DEBUG else None,
+        log_level="debug",  # debug로 변경하여 더 많은 로그 출력
     )
