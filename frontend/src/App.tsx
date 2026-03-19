@@ -8,23 +8,36 @@ import { CreativeAnalysis } from './pages/CreativeAnalysis';
 import { HitlCenter } from './pages/HitlCenter';
 import { PortfolioView } from './pages/PortfolioView';
 import { AgentChat } from './pages/AgentChat';
+import { CostOptimization } from './pages/CostOptimization';
+import { Report } from './pages/Report';
+import { PerformanceAnalysis } from './pages/PerformanceAnalysis';
+import { Debug } from './Debug';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 function App() {
+  console.log('App component rendered');
+  
   return (
     <Provider store={store}>
-      <Router>
-        <Routes>
-          <Route path="/" element={<GlobalLayout />}>
-            <Route index element={<Navigate to="/dashboard" />} />
-            <Route path="dashboard" element={<CampaignHome />} />
-            <Route path="analysis" element={<ChannelAnalysis />} />
-            <Route path="creatives" element={<CreativeAnalysis />} />
-            <Route path="hitl" element={<HitlCenter />} />
-            <Route path="portfolio" element={<PortfolioView />} />
-            <Route path="agent" element={<AgentChat />} />
-          </Route>
-        </Routes>
-      </Router>
+      <ErrorBoundary>
+        <Router>
+          <Routes>
+            <Route path="/debug" element={<Debug />} />
+            <Route path="/" element={<GlobalLayout />}>
+              <Route index element={<Navigate to="/dashboard" />} />
+              <Route path="dashboard" element={<CampaignHome />} />
+              <Route path="analysis" element={<ChannelAnalysis />} />
+              <Route path="creatives" element={<CreativeAnalysis />} />
+              <Route path="hitl" element={<HitlCenter />} />
+              <Route path="portfolio" element={<PortfolioView />} />
+              <Route path="agent" element={<AgentChat />} />
+              <Route path="cost" element={<CostOptimization />} />
+              <Route path="report" element={<Report />} />
+              <Route path="performance" element={<PerformanceAnalysis />} />
+            </Route>
+          </Routes>
+        </Router>
+      </ErrorBoundary>
     </Provider>
   );
 }
