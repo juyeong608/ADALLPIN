@@ -10,7 +10,8 @@ import {
   TodoItem,
   ChatMessage,
   TaskItem,
-  SystemLog
+  SystemLog,
+  BudgetSimulation
 } from '../types';
 
 export const MOCK_CLIENT_LIST = ['클라이언트 A', '클라이언트 B', '클라이언트 C', '클라이언트 D', '클라이언트 E'];
@@ -24,13 +25,18 @@ export const MOCK_KPI: KpiSummary = {
   cpa: 8664,
   monthlyAchievement: 63,
   monthlyPrediction: 104,
+  // 추가
+  mer: 4.2,
+  merChange: 0.3,
+  campaignDays: 5,
+  campaignStage: 'learning',
 };
 
 export const MOCK_CHANNELS: ChannelPerformance[] = [
-  { channel: 'naver', status: 'safe', spend: 780000, roas: 421, ctr: 3.2, cpa: 7100, budgetRate: 78 },
-  { channel: 'kakao', status: 'warning', spend: 510000, roas: 298, ctr: 2.1, cpa: 11400, budgetRate: 85 },
-  { channel: 'meta', status: 'danger', spend: 610000, roas: 201, ctr: 1.4, cpa: 18200, budgetRate: 61 },
-  { channel: 'google', status: 'safe', spend: 240000, roas: 510, ctr: 5.1, cpa: 5800, budgetRate: 42 },
+  { channel: 'naver', status: 'safe', spend: 780000, roas: 421, ctr: 3.2, cpa: 7100, budgetRate: 78, cvr: 3.2, visitRetention: 41, purchaseRetention: 22 },
+  { channel: 'kakao', status: 'warning', spend: 510000, roas: 298, ctr: 2.1, cpa: 11400, budgetRate: 85, cvr: 1.9, visitRetention: 33, purchaseRetention: 14 },
+  { channel: 'meta', status: 'danger', spend: 610000, roas: 201, ctr: 1.4, cpa: 18200, budgetRate: 61, cvr: 1.1, visitRetention: 27, purchaseRetention: 9 },
+  { channel: 'google', status: 'safe', spend: 240000, roas: 510, ctr: 5.1, cpa: 5800, budgetRate: 42, cvr: 4.1, visitRetention: 48, purchaseRetention: 28 },
 ];
 
 export const MOCK_AI_INSIGHTS: AiInsight[] = [
@@ -40,14 +46,54 @@ export const MOCK_AI_INSIGHTS: AiInsight[] = [
 ];
 
 export const MOCK_CREATIVES: Creative[] = [
-  { id: 'N-02', name: '#N-02 봄캠페인A', channel: 'naver', spec: '250×250', ctr: 4.8, cvr: 3.2, roas: 421, cpa: 7100, frequency: 1.4, days: 7, status: 'winner' },
-  { id: 'G-01', name: '#G-01 스킨25-34', channel: 'google', spec: '반응형', ctr: 5.1, cvr: 4.1, roas: 510, cpa: 5800, frequency: 1.1, days: 7, status: 'winner' },
-  { id: 'K-03', name: '#K-03 카카오B', channel: 'kakao', spec: '1200×628', ctr: 2.9, cvr: 2.4, roas: 298, cpa: 9200, frequency: 2.2, days: 10, status: 'monitoring' },
-  { id: 'M-04', name: '#M-04 토너기획전', channel: 'meta', spec: '1080×1080', ctr: 1.4, cvr: 1.1, roas: 201, cpa: 18200, frequency: 4.7, days: 14, status: 'replace' },
-  { id: 'N-03', name: '#N-03 리타겟팅', channel: 'naver', spec: '728×90', ctr: 3.1, cvr: 2.8, roas: 356, cpa: 8900, frequency: 1.8, days: 5, status: 'normal' },
-  { id: 'K-04', name: '#K-04 신제품런칭', channel: 'kakao', spec: '800×600', ctr: 2.5, cvr: 2.1, roas: 276, cpa: 12300, frequency: 3.1, days: 12, status: 'monitoring' },
-  { id: 'M-05', name: '#M-05 브랜드인지', channel: 'meta', spec: '1200×628', ctr: 1.8, cvr: 1.5, roas: 234, cpa: 15600, frequency: 3.9, days: 9, status: 'normal' },
-  { id: 'G-02', name: '#G-02 검색광고A', channel: 'google', spec: '텍스트', ctr: 4.2, cvr: 3.8, roas: 468, cpa: 6200, frequency: 1.2, days: 8, status: 'winner' },
+  {
+    id: 'N-02', name: '#N-02 봄캠페인A', channel: 'naver', spec: '250×250', ctr: 4.8, cvr: 3.2, roas: 421, cpa: 7100, frequency: 1.4, days: 7, status: 'winner',
+    aiScore: { sales: 88, short: 92, clear: 85, visual: 90, benefit: 87 },
+    aiScoreFeedback: '전반적으로 우수. 베네핏 문구를 첫 줄로 이동 권장',
+    lifeExpectDays: 8,
+  },
+  {
+    id: 'G-01', name: '#G-01 스킨25-34', channel: 'google', spec: '반응형', ctr: 5.1, cvr: 4.1, roas: 510, cpa: 5800, frequency: 1.1, days: 7, status: 'winner',
+    aiScore: { sales: 91, short: 95, clear: 90, visual: 93, benefit: 92 },
+    aiScoreFeedback: '5개 조건 모두 기준 이상. 현행 유지',
+    lifeExpectDays: 12,
+  },
+  {
+    id: 'K-03', name: '#K-03 카카오B', channel: 'kakao', spec: '1200×628', ctr: 2.9, cvr: 2.4, roas: 298, cpa: 9200, frequency: 2.2, days: 10, status: 'monitoring',
+    aiScore: { sales: 72, short: 80, clear: 68, visual: 75, benefit: 70 },
+    aiScoreFeedback: '명확함 점수 낮음. CTA 문구 단순화 필요',
+    lifeExpectDays: 4,
+  },
+  {
+    id: 'M-04', name: '#M-04 토너기획전', channel: 'meta', spec: '1080×1080', ctr: 1.4, cvr: 1.1, roas: 201, cpa: 18200, frequency: 4.7, days: 14, status: 'replace',
+    aiScore: { sales: 55, short: 60, clear: 50, visual: 62, benefit: 48 },
+    aiScoreFeedback: '고객 중심 메시지 부재. 전면 재기획 권고',
+    lifeExpectDays: 0,
+  },
+  {
+    id: 'N-03', name: '#N-03 리타겟팅', channel: 'naver', spec: '728×90', ctr: 3.1, cvr: 2.8, roas: 356, cpa: 8900, frequency: 1.8, days: 5, status: 'normal',
+    aiScore: { sales: 75, short: 78, clear: 72, visual: 80, benefit: 74 },
+    aiScoreFeedback: '평균 수준. 시각적 요소 강화 권장',
+    lifeExpectDays: 6,
+  },
+  {
+    id: 'K-04', name: '#K-04 신제품런칭', channel: 'kakao', spec: '800×600', ctr: 2.5, cvr: 2.1, roas: 276, cpa: 12300, frequency: 3.1, days: 12, status: 'monitoring',
+    aiScore: { sales: 65, short: 70, clear: 63, visual: 68, benefit: 66 },
+    aiScoreFeedback: '전체적으로 개선 필요. 핵심 메시지 재정립 권고',
+    lifeExpectDays: 3,
+  },
+  {
+    id: 'M-05', name: '#M-05 브랜드인지', channel: 'meta', spec: '1200×628', ctr: 1.8, cvr: 1.5, roas: 234, cpa: 15600, frequency: 3.9, days: 9, status: 'normal',
+    aiScore: { sales: 60, short: 65, clear: 58, visual: 64, benefit: 62 },
+    aiScoreFeedback: '성과 저조. 타겟 재설정과 메시지 변경 필요',
+    lifeExpectDays: 2,
+  },
+  {
+    id: 'G-02', name: '#G-02 검색광고A', channel: 'google', spec: '텍스트', ctr: 4.2, cvr: 3.8, roas: 468, cpa: 6200, frequency: 1.2, days: 8, status: 'winner',
+    aiScore: { sales: 85, short: 88, clear: 87, visual: 82, benefit: 86 },
+    aiScoreFeedback: '우수한 성과. 키워드 확장 고려',
+    lifeExpectDays: 10,
+  },
 ];
 
 export const MOCK_HITL_ITEMS: HitlItem[] = [
@@ -120,16 +166,16 @@ export const MOCK_HITL_ITEMS: HitlItem[] = [
 ];
 
 export const MOCK_CLIENTS: Client[] = [
-  { id: 'c1', name: '클라이언트 A', ae: '김지수', roas: 385, roasVsTarget: 10, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.06.30', revenue: 3360000 },
-  { id: 'c2', name: '클라이언트 B', ae: '이서연', roas: 201, roasVsTarget: -29, riskLevel: 'danger', riskScore: 3, contractExpiry: '26.04.03', revenue: 2240000 },
-  { id: 'c3', name: '클라이언트 C', ae: '김지수', roas: 298, roasVsTarget: -14, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.08.15', revenue: 1520000 },
-  { id: 'c4', name: '클라이언트 D', ae: '박민호', roas: 422, roasVsTarget: 22, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.09.30', revenue: 2480000 },
-  { id: 'c5', name: '클라이언트 E', ae: '박민호', roas: 347, roasVsTarget: 4, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.12.31', revenue: 1920000 },
-  { id: 'c6', name: '클라이언트 F', ae: '최준혁', roas: 256, roasVsTarget: -18, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.05.15', revenue: 1840000 },
-  { id: 'c7', name: '클라이언트 G', ae: '이서연', roas: 412, roasVsTarget: 15, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.11.30', revenue: 2120000 },
-  { id: 'c8', name: '클라이언트 H', ae: '김지수', roas: 178, roasVsTarget: -42, riskLevel: 'danger', riskScore: 4, contractExpiry: '26.03.31', revenue: 980000 },
-  { id: 'c9', name: '클라이언트 I', ae: '박민호', roas: 364, roasVsTarget: 8, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.10.31', revenue: 1760000 },
-  { id: 'c10', name: '클라이언트 J', ae: '최준혁', roas: 289, roasVsTarget: -11, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.07.31', revenue: 2560000 },
+  { id: 'c1', name: '클라이언트 A', ae: '김지수', roas: 385, roasVsTarget: 10, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.06.30', revenue: 3360000, mer: 4.2, ltv: 115000, ltvChange: 11 },
+  { id: 'c2', name: '클라이언트 B', ae: '이서연', roas: 201, roasVsTarget: -29, riskLevel: 'danger', riskScore: 3, contractExpiry: '26.04.03', revenue: 2240000, mer: 2.1, ltv: 42000, ltvChange: -8 },
+  { id: 'c3', name: '클라이언트 C', ae: '김지수', roas: 298, roasVsTarget: -14, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.08.15', revenue: 1520000, mer: 3.4, ltv: 68000, ltvChange: -3 },
+  { id: 'c4', name: '클라이언트 D', ae: '박민호', roas: 422, roasVsTarget: 22, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.09.30', revenue: 2480000, mer: 5.1, ltv: 134000, ltvChange: 18 },
+  { id: 'c5', name: '클라이언트 E', ae: '박민호', roas: 347, roasVsTarget: 4, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.12.31', revenue: 1920000, mer: 3.9, ltv: 89000, ltvChange: 4 },
+  { id: 'c6', name: '클라이언트 F', ae: '최준혁', roas: 256, roasVsTarget: -18, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.05.15', revenue: 1840000, mer: 2.8, ltv: 56000, ltvChange: -5 },
+  { id: 'c7', name: '클라이언트 G', ae: '이서연', roas: 412, roasVsTarget: 15, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.11.30', revenue: 2120000, mer: 4.8, ltv: 128000, ltvChange: 15 },
+  { id: 'c8', name: '클라이언트 H', ae: '김지수', roas: 178, roasVsTarget: -42, riskLevel: 'danger', riskScore: 4, contractExpiry: '26.03.31', revenue: 980000, mer: 1.9, ltv: 38000, ltvChange: -12 },
+  { id: 'c9', name: '클라이언트 I', ae: '박민호', roas: 364, roasVsTarget: 8, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.10.31', revenue: 1760000, mer: 4.0, ltv: 92000, ltvChange: 6 },
+  { id: 'c10', name: '클라이언트 J', ae: '최준혁', roas: 289, roasVsTarget: -11, riskLevel: 'warning', riskScore: 2, contractExpiry: '26.07.31', revenue: 2560000, mer: 3.1, ltv: 72000, ltvChange: -2 },
 ];
 
 export const MOCK_TEAM_MEMBERS: TeamMember[] = [
@@ -186,3 +232,21 @@ export const MOCK_FUNNEL_DATA = [
   { stage: '장바구니', value: 2683, dropoff: 80.0 },
   { stage: '구매', value: 247, dropoff: 90.8 },
 ];
+
+// 신규 추가 - Budget Simulation
+export const MOCK_BUDGET_SIMULATION: BudgetSimulation = {
+  allocations: [
+    { channel: 'google', currentPct: 30, simulatedPct: 35 },
+    { channel: 'meta', currentPct: 28, simulatedPct: 32 },
+    { channel: 'naver', currentPct: 24, simulatedPct: 20 },
+    { channel: 'kakao', currentPct: 18, simulatedPct: 13 },
+  ],
+  predicted: {
+    roas: 4.5,
+    roasDelta: 0.3,
+    conversions: 920,
+    conversionsDelta: 73,
+    cpa: 12100,
+    cpaDelta: -1100,
+  },
+};

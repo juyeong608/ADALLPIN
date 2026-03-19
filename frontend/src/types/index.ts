@@ -13,6 +13,11 @@ export interface KpiSummary {
   cpa: number;
   monthlyAchievement: number;
   monthlyPrediction: number;
+  // 추가
+  mer: number;
+  merChange: number;
+  campaignDays: number;
+  campaignStage: 'learning' | 'mature' | 'optimizing';
 }
 
 export interface ChannelPerformance {
@@ -23,6 +28,10 @@ export interface ChannelPerformance {
   ctr: number;
   cpa: number;
   budgetRate: number;
+  // 추가
+  cvr: number;
+  visitRetention: number;
+  purchaseRetention: number;
 }
 
 export interface AiInsight {
@@ -43,6 +52,16 @@ export interface Creative {
   frequency: number;
   days: number;
   status: 'winner' | 'monitoring' | 'replace' | 'normal';
+  // 추가
+  aiScore: {
+    sales: number;
+    short: number;
+    clear: number;
+    visual: number;
+    benefit: number;
+  };
+  aiScoreFeedback: string;
+  lifeExpectDays: number;
 }
 
 export type HitlUrgency = 'critical' | 'warning' | 'normal';
@@ -71,6 +90,10 @@ export interface Client {
   riskScore: number; // 1~5
   contractExpiry: string;
   revenue: number;
+  // 추가
+  mer: number;
+  ltv: number;
+  ltvChange: number;
 }
 
 export interface TeamMember {
@@ -84,6 +107,23 @@ export interface TeamMember {
   kpiTotal: number;
   savedHours: number;
   hitlDelayed: number;
+}
+
+// 신규 타입 - BudgetSimulation
+export interface BudgetSimulation {
+  allocations: {
+    channel: ChannelType;
+    currentPct: number;
+    simulatedPct: number;
+  }[];
+  predicted: {
+    roas: number;
+    roasDelta: number;
+    conversions: number;
+    conversionsDelta: number;
+    cpa: number;
+    cpaDelta: number;
+  };
 }
 
 // Agent Chat types
