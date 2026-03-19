@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Upload, X, FileText, Download, CheckSquare } from 'lucide-react';
+import { Upload, X, FileText, Download } from 'lucide-react';
 
 export const CustomTemplateTab: React.FC = () => {
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);

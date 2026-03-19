@@ -24,16 +24,6 @@ export const CreativeOptimizePanel: React.FC<CreativeOptimizePanelProps> = ({ cr
     return 'red';
   };
 
-  const getLifeStatus = () => {
-    if (creative.lifeExpectDays === 0) {
-      return { color: 'bg-red-50 border-red-200 text-red-800', text: '교체 즉시 권고' };
-    }
-    if (creative.lifeExpectDays <= 3) {
-      return { color: 'bg-amber-50 border-amber-200 text-amber-800', text: '곧 교체 필요' };
-    }
-    return { color: 'text-blue-600', text: `약 ${creative.lifeExpectDays}일 유효` };
-  };
-
   const getFrequencyStatus = () => {
     if (creative.frequency >= 3.5) {
       return { variant: 'danger' as const, text: '피로도 임계 초과' };
@@ -66,7 +56,6 @@ export const CreativeOptimizePanel: React.FC<CreativeOptimizePanelProps> = ({ cr
     );
   };
 
-  const lifeStatus = getLifeStatus();
   const frequencyStatus = getFrequencyStatus();
 
   return (

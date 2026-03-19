@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
-import { useSelector, useDispatch } from 'react-redux';
-import { RootState } from '../app/store';
 import { CustomTemplateTab } from '../components/report/CustomTemplateTab';
-import { FileText, Upload, Download, CheckSquare } from 'lucide-react';
+import { FileText, Upload, Download } from 'lucide-react';
 
 export const Report: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'template' | 'custom'>('template');

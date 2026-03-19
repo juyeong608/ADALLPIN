@@ -7,7 +7,7 @@ import { AlertItem } from '../components/common/AlertItem';
 import { AiTag } from '../components/common/AiTag';
 
 export const PortfolioView: React.FC = () => {
-  const { clients, teamMembers, totalOperatingBudget, totalRevenue, kpiAchievedCount, totalKpiCount, totalSavedHours } =
+  const { clients, teamMembers, totalOperatingBudget, totalRevenue, totalSavedHours } =
     useSelector((state: RootState) => state.portfolio);
 
   const getRiskDots = (score: number) => {
