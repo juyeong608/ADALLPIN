@@ -4,6 +4,7 @@ import { RootState } from '../app/store';
 import { KpiCard } from '../components/common/KpiCard';
 import { Badge } from '../components/common/Badge';
 import { AlertItem } from '../components/common/AlertItem';
+import { AiTag } from '../components/common/AiTag';
 
 export const PortfolioView: React.FC = () => {
   const { clients, teamMembers, totalOperatingBudget, totalRevenue, kpiAchievedCount, totalKpiCount, totalSavedHours } =
@@ -45,10 +46,12 @@ export const PortfolioView: React.FC = () => {
           trendValue="+₩2.1M"
         />
         <KpiCard
-          label="KPI 달성 클라이언트"
-          value={`${kpiAchievedCount}/${totalKpiCount}`}
-          subText="달성률 67%"
-          aiNote="3개 클라이언트 위험"
+          label="포트폴리오 평균 MER"
+          value={clients.reduce((sum, c) => sum + c.mer, 0) / clients.length || 0}
+          subText="총매출 / 총광고비"
+          trend="up"
+          trendValue="+0.3"
+          aiNote="간접 효과 포함 전체 효율"
         />
         <KpiCard
           label="AI 절감 추정 공수"
@@ -72,6 +75,8 @@ export const PortfolioView: React.FC = () => {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">클라이언트</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">담당AE</th>
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">ROAS</th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">MER</th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">LTV</th>
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">목표대비</th>
                   <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">위험도</th>
                   <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">계약만료</th>
@@ -96,6 +101,19 @@ export const PortfolioView: React.FC = () => {
                         <span className={client.roas < 300 ? 'text-red-600' : ''}>
                           {client.roas}%
                         </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <span className={client.mer >= 4.0 ? 'text-green-700 font-semibold' : client.mer < 3.0 ? 'text-red-600 font-semibold' : ''}>
+                          {client.mer.toFixed(1)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <span>₩{(client.ltv / 1000).toFixed(0)}K</span>
+                          <span className={client.ltvChange > 0 ? 'text-green-600' : 'text-red-600'}>
+                            {client.ltvChange > 0 ? '↑' : '↓'}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-6 py-4 text-right">
                         <span className={client.roasVsTarget < 0 ? 'text-red-600' : 'text-green-600'}>
@@ -285,9 +303,10 @@ export const PortfolioView: React.FC = () => {
 
                     <div className="flex items-center justify-between pt-2 border-t border-gray-100">
                       <div className="flex items-center gap-3">
-                        <div>
-                          <span className="text-xs text-gray-500">절감</span>
-                          <span className="ml-1 text-sm font-semibold text-green-600">{member.savedHours}h</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-xs text-gray-500">AI 절감</span>
+                          <span className="text-sm font-semibold text-green-600">{member.savedHours}h</span>
+                          <AiTag />
                         </div>
                         {member.hitlDelayed > 0 && (
                           <div className="flex items-center gap-1">

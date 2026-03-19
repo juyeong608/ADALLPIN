@@ -1,11 +1,13 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { MOCK_CHART_DATA, MOCK_FUNNEL_DATA } from '../../constants/mock';
+import { MOCK_CHART_DATA, MOCK_FUNNEL_DATA, MOCK_CHANNELS } from '../../constants/mock';
+import { ChannelPerformance } from '../../types';
 
 interface ChannelState {
   selectedChannel: 'all' | 'naver' | 'kakao' | 'meta' | 'google';
   selectedPeriod: 'today' | '7days' | '14days' | '30days' | 'custom';
   chartData: any[];
   funnelData: any[];
+  channels: ChannelPerformance[];
   budgetReallocationSuggestion: {
     current: Record<string, number>;
     suggested: Record<string, number>;
@@ -18,6 +20,7 @@ const initialState: ChannelState = {
   selectedPeriod: '7days',
   chartData: MOCK_CHART_DATA,
   funnelData: MOCK_FUNNEL_DATA,
+  channels: MOCK_CHANNELS,
   budgetReallocationSuggestion: {
     current: { naver: 800000, kakao: 600000, meta: 800000, google: 300000 },
     suggested: { naver: 800000, kakao: 600000, meta: 650000, google: 450000 },

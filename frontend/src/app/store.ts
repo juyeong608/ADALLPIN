@@ -5,6 +5,9 @@ import creativeReducer from '../features/creative/creativeSlice';
 import hitlReducer from '../features/hitl/hitlSlice';
 import portfolioReducer from '../features/portfolio/portfolioSlice';
 import agentChatReducer from '../features/agentChat/agentChatSlice';
+import authReducer from '../features/auth/authSlice';
+import costReducer from '../features/cost/costSlice';
+import reportReducer from '../features/report/reportSlice';
 
 export const store = configureStore({
   reducer: {
@@ -14,6 +17,9 @@ export const store = configureStore({
     hitl: hitlReducer,
     portfolio: portfolioReducer,
     agentChat: agentChatReducer,
+    auth: authReducer,
+    cost: costReducer,
+    report: reportReducer,
   },
 });
 

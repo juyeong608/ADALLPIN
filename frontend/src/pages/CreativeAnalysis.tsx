@@ -1,12 +1,17 @@
 import React from 'react';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../app/store';
 import { Badge } from '../components/common/Badge';
 import { ProgressBar } from '../components/common/ProgressBar';
+import { CreativeOptimizePanel } from '../components/creative/CreativeOptimizePanel';
 import { AlertTriangle } from 'lucide-react';
+import { setSelectedCreative } from '../features/creative/creativeSlice';
 
 export const CreativeAnalysis: React.FC = () => {
-  const { creatives, abTestResults } = useSelector((state: RootState) => state.creative);
+  const dispatch = useDispatch();
+  const { creatives, abTestResults, selectedCreativeId } = useSelector((state: RootState) => state.creative);
+
+  const selectedCreative = creatives.find(c => c.id === selectedCreativeId) || null;
 
   const getFrequencyColor = (freq: number) => {
     if (freq < 2) return 'text-green-600';
@@ -24,72 +29,74 @@ export const CreativeAnalysis: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
-      {/* 소재 카드 그리드 */}
-      <div className="grid grid-cols-4 gap-4 mb-6">
-        {creatives.slice(0, 4).map(creative => (
-          <div
-            key={creative.id}
-            className={`bg-white rounded-lg shadow border-2 ${
-              creative.status === 'winner' ? 'border-green-500' :
-              creative.status === 'replace' ? 'border-red-500' : 'border-gray-200'
-            }`}
-          >
-            <div className={`h-32 flex items-center justify-center ${
-              creative.channel === 'naver' ? 'bg-green-50' :
-              creative.channel === 'kakao' ? 'bg-yellow-50' :
-              creative.channel === 'meta' ? 'bg-blue-50' : 'bg-blue-100'
-            }`}>
-              <span className="text-gray-400">Preview</span>
+    <div className="flex h-full relative">
+      <div className={`flex-1 p-6 transition-all duration-300 ${selectedCreativeId ? 'mr-80' : ''}`}>
+        {/* 소재 카드 그리드 */}
+        <div className="grid grid-cols-4 gap-4 mb-6">
+          {creatives.slice(0, 4).map(creative => (
+            <div
+              key={creative.id}
+              onClick={() => dispatch(setSelectedCreative(creative.id))}
+              className={`bg-white rounded-lg shadow border-2 cursor-pointer transition-all hover:shadow-lg ${
+                creative.status === 'winner' ? 'border-green-500' :
+                creative.status === 'replace' ? 'border-red-500' : 'border-gray-200'
+              } ${selectedCreativeId === creative.id ? 'ring-2 ring-blue-500' : ''}`}
+            >
+              <div className={`h-32 flex items-center justify-center ${
+                creative.channel === 'naver' ? 'bg-green-50' :
+                creative.channel === 'kakao' ? 'bg-yellow-50' :
+                creative.channel === 'meta' ? 'bg-blue-50' : 'bg-blue-100'
+              }`}>
+                <span className="text-gray-400">Preview</span>
+              </div>
+              <div className="p-4">
+                <div className="flex justify-between items-start mb-2">
+                  <h4 className="font-semibold text-sm">{creative.name}</h4>
+                  <Badge variant={getStatusBadgeVariant(creative.status)} size="sm">
+                    {creative.status}
+                  </Badge>
+                </div>
+                <p className="text-xs text-gray-500 mb-3">{creative.spec}</p>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-gray-500">CTR</span>
+                    <p className="font-semibold">{creative.ctr}%</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">CVR</span>
+                    <p className="font-semibold">{creative.cvr}%</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">ROAS</span>
+                    <p className="font-semibold">{creative.roas}%</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">CPA</span>
+                    <p className="font-semibold">₩{creative.cpa.toLocaleString()}</p>
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>피로도</span>
+                    <span className={getFrequencyColor(creative.frequency)}>
+                      {creative.frequency}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    value={(creative.frequency / 5) * 100}
+                    color={creative.frequency < 2 ? 'green' : creative.frequency < 3.5 ? 'amber' : 'red'}
+                    height="sm"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="p-4">
-              <div className="flex justify-between items-start mb-2">
-                <h4 className="font-semibold text-sm">{creative.name}</h4>
-                <Badge variant={getStatusBadgeVariant(creative.status)} size="sm">
-                  {creative.status}
-                </Badge>
-              </div>
-              <p className="text-xs text-gray-500 mb-3">{creative.spec}</p>
+          ))}
+        </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-gray-500">CTR</span>
-                  <p className="font-semibold">{creative.ctr}%</p>
-                </div>
-                <div>
-                  <span className="text-gray-500">CVR</span>
-                  <p className="font-semibold">{creative.cvr}%</p>
-                </div>
-                <div>
-                  <span className="text-gray-500">ROAS</span>
-                  <p className="font-semibold">{creative.roas}%</p>
-                </div>
-                <div>
-                  <span className="text-gray-500">CPA</span>
-                  <p className="font-semibold">₩{creative.cpa.toLocaleString()}</p>
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <div className="flex justify-between text-xs mb-1">
-                  <span>피로도</span>
-                  <span className={getFrequencyColor(creative.frequency)}>
-                    {creative.frequency}
-                  </span>
-                </div>
-                <ProgressBar
-                  value={(creative.frequency / 5) * 100}
-                  color={creative.frequency < 2 ? 'green' : creative.frequency < 3.5 ? 'amber' : 'red'}
-                  height="sm"
-                />
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* 소재 테이블 */}
-      <div className="bg-white rounded-lg shadow border border-gray-200 mb-6">
+        {/* 소재 테이블 */}
+        <div className="bg-white rounded-lg shadow border border-gray-200 mb-6">
         <div className="px-6 py-4 border-b border-gray-200">
           <h3 className="text-lg font-semibold">소재 성과 상세</h3>
         </div>
@@ -114,9 +121,10 @@ export const CreativeAnalysis: React.FC = () => {
               {creatives.map(creative => (
                 <tr
                   key={creative.id}
-                  className={`border-b border-gray-100 hover:bg-gray-50 ${
+                  onClick={() => dispatch(setSelectedCreative(creative.id))}
+                  className={`border-b border-gray-100 hover:bg-gray-50 cursor-pointer ${
                     creative.status === 'replace' ? 'bg-red-50' : ''
-                  }`}
+                  } ${selectedCreativeId === creative.id ? 'bg-blue-50' : ''}`}
                 >
                   <td className="px-6 py-4 font-medium">{creative.name}</td>
                   <td className="px-6 py-4">{creative.channel}</td>
@@ -244,6 +252,19 @@ export const CreativeAnalysis: React.FC = () => {
             </button>
           </div>
         </div>
+      </div>
+    </div>
+
+    {/* 우측 슬라이드 패널 */}
+    <div
+        className={`fixed right-0 top-0 h-full transform transition-transform duration-300 z-50 ${
+          selectedCreativeId ? 'translate-x-0' : 'translate-x-full'
+        }`}
+      >
+        <CreativeOptimizePanel
+          creative={selectedCreative}
+          onClose={() => dispatch(setSelectedCreative(null))}
+        />
       </div>
     </div>
   );

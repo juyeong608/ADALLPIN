@@ -9,9 +9,10 @@ import { useNavigate } from 'react-router-dom';
 // NotifList 인라인 컴포넌트
 const NotifList = ({ onClose }: { onClose: () => void }) => {
   const navigate = useNavigate();
-  const items = useSelector((state: RootState) =>
+  const hitlItems = useSelector((state: RootState) =>
     state.hitl.items.filter(i => i.status === 'pending' || i.status === 'delayed')
   );
+  const aiInsights = useSelector((state: RootState) => state.campaign.aiInsights);
 
   const urgencyStyle = (urgency: string) => {
     if (urgency === 'critical') return 'border-l-4 border-l-red-500 bg-red-50/30';
@@ -25,12 +26,55 @@ const NotifList = ({ onClose }: { onClose: () => void }) => {
     return '📊';
   };
 
+  // AI Insights 배경색
+  const insightStyle = (type: string) => {
+    if (type === 'danger') return 'bg-red-50';
+    if (type === 'warning') return 'bg-amber-50';
+    return 'bg-blue-50';
+  };
+
+  const insightIcon = (type: string) => {
+    if (type === 'danger') return '🚨';
+    if (type === 'warning') return '⚠️';
+    return 'ℹ️';
+  };
+
   return (
-    <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
-      {items.length === 0 ? (
-        <p className="text-sm text-gray-400 text-center py-6">대기 항목이 없어요</p>
-      ) : (
-        items.map(item => (
+    <div className="max-h-96 overflow-y-auto">
+      {/* AI Insights 섹션 */}
+      {aiInsights && aiInsights.length > 0 && (
+        <div className="border-b border-gray-100">
+          <p className="px-4 py-2 text-xs font-semibold text-gray-500 uppercase">AI 인사이트</p>
+          {aiInsights.map((insight, idx) => (
+            <div
+              key={idx}
+              onClick={() => {
+                if (insight.type === 'danger' && insight.title.includes('메타')) navigate('/creatives');
+                else if (insight.type === 'warning' && insight.title.includes('카카오')) navigate('/analysis');
+                else navigate('/dashboard');
+                onClose();
+              }}
+              className={`px-4 py-3 cursor-pointer hover:brightness-95 transition-all ${insightStyle(insight.type)}`}
+            >
+              <div className="flex items-start gap-2">
+                <span className="text-base flex-shrink-0">{insightIcon(insight.type)}</span>
+                <div className="flex-1">
+                  <p className="text-sm font-medium">{insight.title}</p>
+                  <p className="text-xs text-gray-600 mt-0.5">{insight.description}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* HITL 대기 항목 섹션 */}
+      <div className="divide-y divide-gray-100">
+        <p className="px-4 py-2 text-xs font-semibold text-gray-500 uppercase">HITL 승인 대기</p>
+        {hitlItems.length === 0 ? (
+          <p className="text-sm text-gray-400 text-center py-6">대기 항목이 없어요</p>
+        ) : (
+          hitlItems.map(item => (
           <div
             key={item.id}
             onClick={() => { navigate('/hitl'); onClose(); }}
@@ -51,11 +95,14 @@ const NotifList = ({ onClose }: { onClose: () => void }) => {
               </div>
             </div>
           </div>
-        ))
-      )}
+          ))
+        )}
+      </div>
+
+      {/* 전체 보기 링크 */}
       <div
-        onClick={() => { onClose(); window.location.href = '/hitl'; }}
-        className="px-4 py-3 text-center text-sm text-blue-600 font-medium cursor-pointer hover:bg-blue-50"
+        onClick={() => { navigate('/hitl'); onClose(); }}
+        className="px-4 py-3 text-center text-sm text-blue-600 font-medium cursor-pointer hover:bg-blue-50 border-t border-gray-100"
       >
         HITL 센터에서 전체 보기 →
       </div>

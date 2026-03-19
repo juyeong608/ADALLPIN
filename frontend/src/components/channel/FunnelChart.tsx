@@ -16,14 +16,13 @@ interface FunnelChartProps {
 }
 
 const FunnelChart: React.FC<FunnelChartProps> = ({ data }) => {
-  // 목업 데이터
+  // 목업 데이터 - 4단계로 변경
   const mockData: FunnelData = {
     totalImpressions: 524000,
     stages: [
       { from: '노출', to: '클릭', dropRate: 96.8, remaining: 16768 },
-      { from: '클릭', to: '랜딩', dropRate: 20, remaining: 13414 },
-      { from: '랜딩', to: '장바구니', dropRate: 80, remaining: 2683 },
-      { from: '장바구니', to: '구매', dropRate: 90.8, remaining: 247 }
+      { from: '클릭', to: '구매 전환', dropRate: 98.5, remaining: 247 },
+      { from: '구매 전환', to: '재구매', dropRate: 78, remaining: 54 }
     ],
     overallConversionRate: 0.05
   };
@@ -100,10 +99,22 @@ const FunnelChart: React.FC<FunnelChartProps> = ({ data }) => {
               </div>
 
               {/* 잔류 인원 */}
-              <div className="w-24 text-right">
+              <div className="w-32 text-right">
                 <span className="text-sm font-medium text-gray-900">
                   {stage.remaining.toLocaleString()}명
                 </span>
+                {/* 리텐션 정보 추가 */}
+                {stage.to === '클릭' && (
+                  <div className="text-xs text-gray-500 mt-1">방문 리텐션 41%</div>
+                )}
+                {stage.to === '재구매' && (
+                  <div className="text-xs text-blue-600 mt-1 flex items-center justify-end gap-1">
+                    구매 리텐션 22%
+                    <span className="inline-block px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded text-xs">
+                      LTV 직결
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           );

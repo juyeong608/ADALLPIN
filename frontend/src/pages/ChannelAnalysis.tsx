@@ -7,10 +7,11 @@ import {
   ResponsiveContainer, ReferenceLine
 } from 'recharts';
 import FunnelChart from '../components/channel/FunnelChart';
+import { RetentionPanel } from '../components/channel/RetentionPanel';
 
 export const ChannelAnalysis: React.FC = () => {
   const dispatch = useDispatch();
-  const { selectedChannel, selectedPeriod, chartData, budgetReallocationSuggestion } =
+  const { selectedChannel, selectedPeriod, chartData, budgetReallocationSuggestion, channels: channelPerformance } =
     useSelector((state: RootState) => state.channel);
 
   const channels = ['all', 'naver', 'kakao', 'meta', 'google'] as const;
@@ -163,86 +164,110 @@ export const ChannelAnalysis: React.FC = () => {
         </div>
       </div>
 
-      {/* 하단 분석 패널들 */}
+      {/* 하단 분석 패널들 - 3분할 레이아웃 */}
       <div className="grid grid-cols-3 gap-6">
-        {/* AI 원인 진단 */}
-        <div className="bg-white rounded-lg shadow border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold mb-4">AI 원인 진단</h3>
-          <div className="space-y-3">
-            <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 bg-red-600 text-white rounded-full flex items-center justify-center text-xs font-bold">
-                1
-              </span>
-              <div>
-                <p className="font-semibold text-sm">소재 피로도 증가</p>
-                <p className="text-xs text-gray-600 mt-1">Freq 4.7 초과, CTR 42% 하락</p>
-                <p className="text-xs font-semibold text-red-600 mt-1">기여도 45%</p>
+        {/* 좌측: AI 진단 & 예산 재배분 통합 박스 */}
+        <div className="bg-white rounded-lg shadow border border-gray-200">
+          {/* AI 원인 진단 섹션 */}
+          <div className="p-6 border-b border-gray-200">
+            <h3 className="text-lg font-semibold mb-4">AI 원인 진단</h3>
+            <div className="space-y-3">
+              <div className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-6 h-6 bg-red-600 text-white rounded-full flex items-center justify-center text-xs font-bold">
+                  1
+                </span>
+                <div>
+                  <p className="font-semibold text-sm">소재 피로도 증가</p>
+                  <p className="text-xs text-gray-600 mt-1">Freq 4.7 초과, CTR 42% 하락</p>
+                  <p className="text-xs font-semibold text-red-600 mt-1">기여도 45%</p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 bg-amber-500 text-white rounded-full flex items-center justify-center text-xs font-bold">
-                2
-              </span>
-              <div>
-                <p className="font-semibold text-sm">경쟁 강도 상승</p>
-                <p className="text-xs text-gray-600 mt-1">동일 타겟 입찰가 +28%</p>
-                <p className="text-xs font-semibold text-amber-600 mt-1">기여도 30%</p>
+              <div className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-6 h-6 bg-amber-500 text-white rounded-full flex items-center justify-center text-xs font-bold">
+                  2
+                </span>
+                <div>
+                  <p className="font-semibold text-sm">경쟁 강도 상승</p>
+                  <p className="text-xs text-gray-600 mt-1">동일 타겟 입찰가 +28%</p>
+                  <p className="text-xs font-semibold text-amber-600 mt-1">기여도 30%</p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <span className="flex-shrink-0 w-6 h-6 bg-green-600 text-white rounded-full flex items-center justify-center text-xs font-bold">
-                3
-              </span>
-              <div>
-                <p className="font-semibold text-sm">랜딩 페이지 이슈</p>
-                <p className="text-xs text-gray-600 mt-1">모바일 로딩 속도 3.2초 → 5.1초</p>
-                <p className="text-xs font-semibold text-green-600 mt-1">기여도 25%</p>
+              <div className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-6 h-6 bg-green-600 text-white rounded-full flex items-center justify-center text-xs font-bold">
+                  3
+                </span>
+                <div>
+                  <p className="font-semibold text-sm">랜딩 페이지 이슈</p>
+                  <p className="text-xs text-gray-600 mt-1">모바일 로딩 속도 3.2초 → 5.1초</p>
+                  <p className="text-xs font-semibold text-green-600 mt-1">기여도 25%</p>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* AI 예산 재배분 섹션 */}
+          <div className="p-6">
+            <h3 className="text-lg font-semibold mb-4">AI 예산 재배분 제안</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-gray-500 mb-2 font-semibold">현재</p>
+                <div className="space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">네이버</span>
+                    <span className="text-sm font-medium">₩800K</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">카카오</span>
+                    <span className="text-sm font-medium">₩600K</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">메타</span>
+                    <span className="text-sm font-medium">₩800K</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">구글</span>
+                    <span className="text-sm font-medium">₩300K</span>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 mb-2 font-semibold">AI 추천</p>
+                <div className="space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">네이버</span>
+                    <span className="text-sm font-medium">₩800K</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">카카오</span>
+                    <span className="text-sm font-medium">₩600K</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">메타</span>
+                    <span className="text-sm font-medium text-red-600">₩650K (-150K)</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm">구글</span>
+                    <span className="text-sm font-medium text-green-600">₩450K (+150K)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded">
+              <p className="text-xs text-green-800 font-medium">
+                예상 효과: {budgetReallocationSuggestion.expectedImpact}
+              </p>
+            </div>
+            <button className="w-full mt-4 bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
+              승인 → 자동 적용
+            </button>
+          </div>
         </div>
 
-        {/* 전환 퍼널 */}
+        {/* 중앙: 전환 퍼널 */}
         <FunnelChart />
 
-        {/* AI 예산 재배분 */}
-        <div className="bg-white rounded-lg shadow border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold mb-4">AI 예산 재배분 제안</h3>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p className="text-xs text-gray-500 mb-2">현재</p>
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span>메타</span>
-                  <span>₩800K</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span>구글</span>
-                  <span>₩300K</span>
-                </div>
-              </div>
-            </div>
-            <div>
-              <p className="text-xs text-gray-500 mb-2">AI 추천</p>
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span>메타</span>
-                  <span className="text-red-600">₩650K (-150K)</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span>구글</span>
-                  <span className="text-green-600">₩450K (+150K)</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded">
-            <p className="text-xs text-green-800">예상 효과: {budgetReallocationSuggestion.expectedImpact}</p>
-          </div>
-          <button className="w-full mt-4 bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700">
-            승인 → 자동 적용
-          </button>
-        </div>
+        {/* 우측: 리텐션 분석 */}
+        <RetentionPanel channels={channelPerformance} />
       </div>
     </div>
   );

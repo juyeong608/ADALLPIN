@@ -35,6 +35,7 @@ export const ChannelTable: React.FC = () => {
               <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">광고비</th>
               <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">ROAS</th>
               <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">CTR</th>
+              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">CVR</th>
               <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">CPA</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">예산소진율</th>
             </tr>
@@ -71,6 +72,7 @@ export const ChannelTable: React.FC = () => {
                   </span>
                 </td>
                 <td className="px-6 py-4 text-right">{channel.ctr}%</td>
+                <td className="px-6 py-4 text-right">{channel.cvr}%</td>
                 <td className="px-6 py-4 text-right">₩{channel.cpa.toLocaleString()}</td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2">

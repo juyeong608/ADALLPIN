@@ -17,10 +17,12 @@ export const KpiSummaryRow: React.FC = () => {
         aiNote="AI 목표 대비 110%"
       />
       <KpiCard
-        label="오늘 광고비 소진"
-        value={`₩${kpi.spend.toLocaleString()}`}
-        subText={`일예산 ₩${kpi.spendBudget.toLocaleString()}`}
-        aiNote={`AI 예상: ${Math.round((kpi.spend / kpi.spendBudget) * 100)}% 마감`}
+        label="마케팅 효율 (MER)"
+        value={kpi.mer.toFixed(1)}
+        subText="총매출 / 총광고비"
+        trend={kpi.merChange >= 0 ? 'up' : 'down'}
+        trendValue={`${kpi.merChange > 0 ? '+' : ''}${kpi.merChange.toFixed(1)}`}
+        aiNote="ROAS 단일 지표 대비 간접 효과 포함한 전체 효율 지표"
       />
       <KpiCard
         label="오늘 전환 수"
