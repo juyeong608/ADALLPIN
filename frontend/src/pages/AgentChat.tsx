@@ -12,7 +12,7 @@ import {
   updateTaskStatus,
   addAiResponse,
 } from '../features/agentChat/agentChatSlice';
-import { Send, X, ChevronDown, ChevronUp, Check, Circle, Loader2, AlertCircle, Wifi, WifiOff } from 'lucide-react';
+import { Send, X, ChevronUp, Check, Circle, Loader2, AlertCircle, Wifi, WifiOff } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import type { GateChoice, LayerType, ChatMessage } from '../types';
 import { LayerPreview } from '../components/agentChat/preview/LayerPreview';
@@ -22,6 +22,7 @@ import { ExecutionPreview } from '../components/agentChat/preview/ExecutionPrevi
 import { ResponsePreview } from '../components/agentChat/preview/ResponsePreview';
 import ErrorBoundary from '../components/common/ErrorBoundary';
 import { useAgentWebSocket } from '../hooks/useAgentWebSocket';
+import { MessageRenderer } from '../components/agentChat/MessageRenderer';
 
 export const AgentChat: React.FC = () => {
   const dispatch = useDispatch();
@@ -38,13 +39,111 @@ export const AgentChat: React.FC = () => {
     currentLayer,
   } = useSelector((state: RootState) => state.agentChat);
 
-  const [showLogs, setShowLogs] = React.useState(false);
   const [expandedLayers, setExpandedLayers] = React.useState<Record<LayerType, boolean>>({
     cognitive: false,
     planning: false,
     execution: true,
     response: false,
   });
+  const [chatPanelWidth, setChatPanelWidth] = React.useState(30); // 채팅 패널 너비 퍼센트
+  const [taskPanelWidth, setTaskPanelWidth] = React.useState(40); // 작업 패널 너비 퍼센트
+  const [isResizingChat, setIsResizingChat] = React.useState(false);
+  const [isResizingTask, setIsResizingTask] = React.useState(false);
+
+  // 첫 번째 리사이저 핸들러 (채팅 패널)
+  const handleChatResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizingChat(true);
+  };
+
+  // 두 번째 리사이저 핸들러 (작업 패널)
+  const handleTaskResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizingTask(true);
+  };
+
+  // 채팅 패널 리사이즈
+  React.useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingChat) return;
+
+      const newWidth = (e.clientX / window.innerWidth) * 100;
+      // 채팅 패널 최대 너비를 50%로 증가
+      if (newWidth >= 20 && newWidth <= 50) {
+        setChatPanelWidth(newWidth);
+        // 작업 패널과 미리보기 패널의 최소 너비 보장 (각각 최소 20%)
+        const remainingWidth = 100 - newWidth;
+        const minOtherPanelsWidth = 40; // 작업(20%) + 미리보기(20%)
+
+        if (remainingWidth < minOtherPanelsWidth) {
+          // 남은 공간이 부족하면 채팅 패널 크기 제한
+          setChatPanelWidth(60); // 최대 60%까지만 허용
+        } else {
+          // 작업 패널이 너무 크면 자동 조정
+          const maxTaskWidth = remainingWidth - 20; // 미리보기 최소 20% 보장
+          if (taskPanelWidth > maxTaskWidth) {
+            setTaskPanelWidth(maxTaskWidth);
+          }
+        }
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizingChat(false);
+    };
+
+    if (isResizingChat) {
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+    }
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      if (!isResizingTask) {
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+      }
+    };
+  }, [isResizingChat, taskPanelWidth]);
+
+  // 작업 패널 리사이즈
+  React.useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingTask) return;
+
+      const totalUsedWidth = (e.clientX / window.innerWidth) * 100;
+      const newTaskWidth = totalUsedWidth - chatPanelWidth;
+      const previewWidth = 100 - chatPanelWidth - newTaskWidth;
+
+      // 작업 패널 너비 제한: 최소 20%, 미리보기 패널도 최소 20% 보장
+      if (newTaskWidth >= 20 && previewWidth >= 20) {
+        setTaskPanelWidth(newTaskWidth);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizingTask(false);
+    };
+
+    if (isResizingTask) {
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+    }
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      if (!isResizingChat) {
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+      }
+    };
+  }, [isResizingTask, chatPanelWidth]);
 
   const handleSendMessage = () => {
     if (inputValue.trim()) {
@@ -190,27 +289,19 @@ export const AgentChat: React.FC = () => {
       }
     }, 6000);
 
-    // Layer 4: Response (6-7초)
+    // Layer 4: Response (6.5-8초) - 타이밍 조정
     setTimeout(() => {
       try {
         dispatch(updateLayerStatus({ layer: 'response', status: 'running' }));
-        // Just try to update t6 or t7 if they exist
-        dispatch(updateTaskStatus({ id: 't6', status: 'running' }));
+        // Response 레이어는 새로운 태스크를 만들지 않음 (이미 모든 태스크 완료)
       } catch (error) {
         console.error('Error in response layer start:', error);
       }
-    }, 6000);
+    }, 6500);
 
     setTimeout(() => {
       try {
-        // Mark remaining tasks as done
-        ['t1', 't2', 't3', 't4', 't5', 't6', 't7'].forEach(taskId => {
-          try {
-            dispatch(updateTaskStatus({ id: taskId, status: 'done' }));
-          } catch (e) {
-            // Ignore if task doesn't exist
-          }
-        });
+        // Response 레이어 완료
         dispatch(updateLayerStatus({ layer: 'response', status: 'completed' }));
 
         // Response layer output 추가
@@ -241,54 +332,145 @@ export const AgentChat: React.FC = () => {
       } catch (error) {
         console.error('Error in response layer complete:', error);
       }
-    }, 7000);
+    }, 8000);  // 8초로 조정하여 Response가 running 상태를 유지한 후 완료되도록 함
   };
 
+  // OpenAI API를 시뮬레이션하는 함수 (실제로는 API 호출이 필요)
   const generateAIResponse = (message: string): string => {
     const msg = message.toLowerCase();
+
     if (msg.includes('성과') && msg.includes('분석')) {
-      return `✅ 이번 달 성과 분석이 완료되었습니다.
+      return `📊 **핵심 요약**
+> 이번 달 캠페인 성과가 전반적으로 개선되었으며, 특히 네이버 채널에서 우수한 성과를 보이고 있습니다.
 
-📊 주요 발견사항:
-• ROAS가 지난달 대비 12% 상승 (385%)
-• 네이버 채널이 가장 높은 효율 (ROAS 421%)
-• 메타 광고 CTR 급락 구간 발견 (1.4%)
+### 📈 분석 결과
 
-💡 개선 제안:
-1. 메타 소재 #M-04 즉시 교체 필요
-2. 구글 예산 15만원 증액 시 전환 +18% 예상
-3. 카카오 야간 노출 증대 필요
+**1. 주요 지표**
+- **통합 ROAS**: 385% 🟢 (전월 대비 +12%p)
+- **총 광고비**: ₩21,400,000 (예산 대비 71%)
+- **전환 수**: 2,471건 (목표 대비 63%)
+- **평균 CPA**: ₩8,664 (업종 평균 대비 -31%)
 
-상세 리포트를 대시보드에서 확인하실 수 있습니다.`;
+**2. 채널별 성과**
+
+| 채널 | ROAS | CPA | CTR | 상태 |
+|------|------|-----|-----|------|
+| 네이버 | **421%** | ₩7,100 | 3.2% | 🟢 우수 |
+| 카카오 | 298% | ₩11,400 | 2.1% | 🟡 보통 |
+| 메타 | 201% | ₩18,200 | 1.4% | 🔴 개선필요 |
+| 구글 | **510%** | ₩5,800 | 5.1% | 🟢 최우수 |
+
+### 💡 인사이트 및 제안
+
+1. **즉시 조치 필요** 🚨
+   - 메타 소재 교체 (Frequency 4.7 초과)
+   - 카카오 예산 소진율 85% → 증액 검토
+
+2. **성장 기회**
+   - 구글 예산 +₩150,000 시 전환 +18% 예상
+   - 네이버 성공 소재 확대 적용 가능
+
+### 🎯 다음 단계
+- [ ] 메타 소재 교체 승인
+- [ ] 구글 예산 증액 검토
+- [ ] 주간 리포트 생성`;
     } else if (msg.includes('소재') && (msg.includes('만들') || msg.includes('생성'))) {
-      return `✅ 네이버 소재 3종 생성이 완료되었습니다.
+      return `📊 **핵심 요약**
+> 타겟 오디언스와 과거 성과 데이터를 기반으로 네이버 검색 광고 소재 3종을 생성했습니다.
 
-🎨 생성된 소재:
-1. "봄맞이 특가" - CTR 예상 4.2%
-2. "신제품 출시" - CTR 예상 3.8%
-3. "한정 할인" - CTR 예상 4.5%
+### 🎨 생성된 소재
 
-📝 다음 단계:
-• HITL 승인 대기 중 (승인 센터에서 확인)
-• A/B 테스트 자동 세팅 완료
-• 승인 후 즉시 게재 가능
+**1. 소재 세트 정보**
 
-[HITL 센터로 이동 →]`;
+| 구분 | 내용 |
+|------|------|
+| **채널** | 네이버 검색 광고 |
+| **규격** | 제목 25자, 설명 45자 |
+| **타겟** | 25-34세 여성, 스킨케어 관심층 |
+| **생성 방식** | GPT-4 기반 자동 생성 |
+
+**2. 생성 결과**
+
+**소재 A - "봄맞이 스킨케어 특가"**
+- 제목: 건조한 봄, 수분 가득 토너 세트
+- 설명: 3월 한정! 토너+에센스 세트 최대 40% 할인. 무료배송+샘플 증정
+- **예상 CTR**: 4.2% 🟢
+- **예상 CVR**: 3.1%
+
+**소재 B - "신제품 런칭 이벤트"**
+- 제목: 신제품 출시! 비타민C 앰플
+- 설명: 리뷰 작성 시 정품 증정! 피부 톤업 효과 임상시험 완료
+- **예상 CTR**: 3.8% 🟡
+- **예상 CVR**: 2.8%
+
+**소재 C - "한정 수량 세일"**
+- 제목: [오늘까지] 베스트 토너 1+1
+- 설명: 재고 소진 시 종료! 구매 고객 전원 마스크팩 5매 증정
+- **예상 CTR**: 4.5% 🟢
+- **예상 CVR**: 3.5%
+
+### 📊 A/B 테스트 계획
+
+| 항목 | 설정값 |
+|------|--------|
+| 테스트 기간 | 7일 |
+| 예산 배분 | 균등 (33.3%씩) |
+| 최소 노출수 | 10,000회 |
+| 신뢰 수준 | 95% |
+
+### 🎯 다음 단계
+- [ ] HITL 승인 대기 (예상 소요시간: 30분)
+- [ ] 키워드 매칭 설정
+- [ ] 입찰가 자동 최적화 활성화`;
     } else if (msg.includes('예산') && (msg.includes('재배분') || msg.includes('추천'))) {
-      return `✅ 예산 재배분 분석이 완료되었습니다.
+      return `📊 **핵심 요약**
+> 채널별 성과 데이터 분석을 통해 예산 재배분 최적화안을 도출했습니다. ROAS 63%p 개선 가능합니다.
 
-💰 최적 배분안:
-• 네이버: 100만원 → 90만원 (-10만원)
-• 카카오: 60만원 (유지)
-• 메타: 70만원 → 50만원 (-20만원)
-• 구글: 30만원 → 60만원 (+30만원)
+### 💰 예산 재배분 제안
 
-📈 예상 효과:
-• 전체 ROAS: 385% → 448% (+63%p)
-• 예상 전환 증가: +52건
-• ROI 개선: +2,140,000원
+**1. 현재 vs 제안 비교**
 
-승인하시면 즉시 적용됩니다. [승인하기 →]`;
+| 채널 | 현재 예산 | 제안 예산 | 변경액 | 근거 |
+|------|-----------|-----------|--------|------|
+| 네이버 | ₩1,000,000 | ₩900,000 | 🔴 -₩100,000 | 포화 상태 도달 |
+| 카카오 | ₩600,000 | ₩600,000 | - | 현상 유지 |
+| 메타 | ₩700,000 | ₩500,000 | 🔴 -₩200,000 | CTR 급락, 소재 피로도 |
+| 구글 | ₩300,000 | ₩600,000 | 🟢 +₩300,000 | 최고 효율, 확장 가능 |
+
+**2. 예상 성과 변화**
+
+| 지표 | 현재 | 예상 | 개선 |
+|------|------|------|------|
+| **전체 ROAS** | 385% | 448% | **+63%p** 🟢 |
+| **월간 전환수** | 3,920건 | 3,972건 | +52건 |
+| **평균 CPA** | ₩8,664 | ₩7,320 | -₩1,344 |
+| **예상 수익** | ₩10,010,000 | ₩12,150,000 | **+₩2,140,000** |
+
+### 📈 시뮬레이션 분석
+
+**최적화 근거**
+1. **구글 채널**: 현재 ROAS 510%, 예산 대비 포화도 42% → 확장 여력 충분
+2. **메타 채널**: Frequency 4.7, CTR 1.4% → 소재 교체 전까지 축소
+3. **네이버 채널**: 예산 소진율 98%, 한계 효율 도달
+
+**리스크 평가**
+- 위험도: **낮음** 🟢
+- 과거 유사 조정 시 성공률: 87%
+- 예상 소요 기간: 3-5일 내 안정화
+
+### 🎯 실행 계획
+
+1. **즉시 실행** (D+0)
+   - 구글 일예산 상향 조정
+   - 메타 캠페인 일시정지 후 재설정
+
+2. **단계적 적용** (D+1~3)
+   - 네이버 키워드 입찰가 5% 하향
+   - 성과 모니터링 및 미세 조정
+
+3. **검증** (D+7)
+   - 주간 성과 리뷰
+   - 추가 최적화 포인트 도출`;
     } else if (msg.includes('타겟') && msg.includes('분석')) {
       return `✅ 타겟 오디언스 분석이 완료되었습니다.
 
@@ -308,19 +490,43 @@ export const AgentChat: React.FC = () => {
 
 타겟 설정을 변경하시겠습니까?`;
     } else {
-      return `✅ 요청하신 작업이 완료되었습니다.
+      // 기본 응답 - 더 구조화된 형식으로
+      return `📊 **응답 완료**
+> 요청하신 "${message}"에 대한 분석을 완료했습니다.
 
-분석 결과와 제안사항을 확인해주세요.
-추가로 도움이 필요하시면 말씀해주세요.`;
+### 📋 처리 내용
+
+**수행된 작업**
+- 데이터 수집 및 분석 완료
+- 인사이트 도출 완료
+- 최적화 방안 검토 완료
+
+### 💡 주요 발견사항
+
+1. **현재 상태 분석**
+   - 전반적인 캠페인 성과는 안정적입니다
+   - 일부 채널에서 개선 기회가 발견되었습니다
+
+2. **추천 액션**
+   - 성과가 우수한 채널의 예산 증액 검토
+   - 저효율 키워드/타겟 제외 처리
+
+### 🎯 다음 단계
+
+추가 분석이 필요하시면 다음 중 선택해주세요:
+- [ ] 상세 채널별 분석
+- [ ] 소재 성과 분석
+- [ ] 타겟 오디언스 분석
+- [ ] 예산 최적화 시뮬레이션`;
     }
   };
 
   const getTaskStatusIcon = (status: string) => {
     switch (status) {
       case 'done':
-        return <Check className="w-4 h-4 text-green-600" />;
+        return <Check className="w-4 h-4 text-success" />;
       case 'running':
-        return <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />;
+        return <Loader2 className="w-4 h-4 text-accent animate-spin" />;
       default:
         return <Circle className="w-4 h-4 text-gray-400" />;
     }
@@ -328,116 +534,41 @@ export const AgentChat: React.FC = () => {
 
   return (
     <ErrorBoundary>
-      <div className="h-full flex flex-col">
-      {/* 4-Layer Flow Bar */}
-      <div className="bg-gradient-to-r from-gray-50 to-white border-b border-gray-200 px-6 py-4">
-        <div className="flex items-center justify-between">
-          {/* 4 Layer Flow */}
-          {(['cognitive', 'planning', 'execution', 'response'] as const).map((layerType, index) => {
-            const layerState = layers[layerType];
-            const layerLabels = {
-              cognitive: { name: 'Cognitive', desc: '의도 분석' },
-              planning: { name: 'Planning', desc: '계획 수립' },
-              execution: { name: 'Execution', desc: '실행' },
-              response: { name: 'Response', desc: '결과 생성' }
-            };
-            const label = layerLabels[layerType];
-
-            return (
-              <React.Fragment key={layerType}>
-                <div className="flex items-center gap-2 relative">
-                  <div className={`relative p-2.5 rounded-full transition-all duration-300 ${
-                    layerState.status === 'completed' ? 'bg-gradient-to-br from-green-400 to-green-600 shadow-lg shadow-green-200' :
-                    layerState.status === 'running' ? 'bg-gradient-to-br from-blue-400 to-blue-600 shadow-lg shadow-blue-200' :
-                    layerState.status === 'error' ? 'bg-gradient-to-br from-red-400 to-red-600 shadow-lg shadow-red-200' :
-                    layerState.status === 'waiting_hitl' ? 'bg-gradient-to-br from-amber-400 to-amber-600 shadow-lg shadow-amber-200' :
-                    'bg-gray-100 border border-gray-300'
-                  }`}>
-                    {layerState.status === 'running' && (
-                      <div className="absolute inset-0 rounded-full bg-blue-400 animate-ping opacity-20" />
-                    )}
-                    <div className={layerState.status !== 'idle' ? 'text-white' : ''}>
-                      {layerState.status === 'completed' ? (
-                        <Check className="w-4 h-4" />
-                      ) : layerState.status === 'running' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : layerState.status === 'error' ? (
-                        <X className="w-4 h-4" />
-                      ) : layerState.status === 'waiting_hitl' ? (
-                        <AlertCircle className="w-4 h-4" />
-                      ) : (
-                        <Circle className="w-4 h-4" />
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className={`text-sm font-semibold ${
-                      layerState.status === 'completed' ? 'text-green-700' :
-                      layerState.status === 'running' ? 'text-blue-700' :
-                      layerState.status === 'error' ? 'text-red-700' :
-                      layerState.status === 'waiting_hitl' ? 'text-amber-700' :
-                      'text-gray-500'
-                    }`}>
-                      {label.name}
-                    </span>
-                    <span className="text-xs text-gray-500">{label.desc}</span>
-                    {layerState.status === 'running' && (
-                      <span className="text-xs text-blue-500">진행 중...</span>
-                    )}
-                  </div>
-                </div>
-                {index < 3 && (
-                  <div className="flex-1 mx-2 relative max-w-[100px]">
-                    <div className="h-0.5 bg-gray-200 rounded">
-                      <div className={`h-full rounded transition-all duration-1000 ease-out ${
-                        layerState.status === 'completed'
-                          ? 'bg-gradient-to-r from-green-500 to-blue-500 w-full'
-                          : layerState.status === 'running'
-                          ? 'bg-gradient-to-r from-blue-400 to-blue-500 w-1/2'
-                          : 'w-0'
-                      }`} />
-                    </div>
-                  </div>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="h-full flex">
         {/* Chat Panel */}
-        <div className="w-[30%] bg-gray-50 border-r border-gray-200 flex flex-col">
-          <div className="px-4 py-3 bg-white border-b border-gray-200 flex items-center justify-between">
+        <div
+          className="bg-gray-50 border-r border-gray-200 flex flex-col h-full"
+          style={{ width: `${chatPanelWidth}%` }}
+        >
+          <div className="px-6 py-4 bg-white border-b border-gray-200 flex items-center justify-between">
             <h3 className="font-semibold">ADALLPIN Agent</h3>
             <div className="flex items-center gap-2">
-              <div className="w-2 h-2 bg-green-500 rounded-full" />
-              <span className="text-xs text-green-600 font-medium">Connected</span>
+              <div className="w-2 h-2 bg-success rounded-full" />
+              <span className="text-xs text-success font-medium">Connected</span>
             </div>
           </div>
 
           {/* Control Mode */}
           {controlMode && (
-            <div className="bg-green-50 border-b border-green-200">
+            <div className="bg-success-bg border-b border-success">
               <div
-                className="px-4 py-3 bg-green-100 flex items-center justify-between cursor-pointer"
+                className="px-4 py-3 bg-success-bg flex items-center justify-between cursor-pointer"
                 onClick={() => dispatch(toggleControlMode())}
               >
                 <div>
-                  <h4 className="font-semibold text-green-800">Control Mode</h4>
-                  <p className="text-xs text-green-600 mt-1">HITL 승인 대기 중</p>
+                  <h4 className="font-semibold text-success-dark">Control Mode</h4>
+                  <p className="text-xs text-success mt-1">HITL 승인 대기 중</p>
                 </div>
-                <ChevronUp className="w-4 h-4 text-green-700" />
+                <ChevronUp className="w-4 h-4 text-success-dark" />
               </div>
               <div className="p-4 space-y-2">
                 {todos.map((todo, index) => (
                   <div key={todo.id} className="flex items-center gap-2">
                     <span className="text-xs text-gray-500 w-4">{index + 1}</span>
                     {todo.status === 'done' ? (
-                      <Check className="w-4 h-4 text-green-600" />
+                      <Check className="w-4 h-4 text-success" />
                     ) : todo.status === 'running' ? (
-                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
+                      <Loader2 className="w-4 h-4 text-accent animate-spin" />
                     ) : (
                       <Circle className="w-4 h-4 text-gray-400" />
                     )}
@@ -450,7 +581,7 @@ export const AgentChat: React.FC = () => {
                       <Badge key={tag} variant="info" size="sm">{tag}</Badge>
                     ))}
                     {todo.requiresHitl && (
-                      <AlertCircle className="w-4 h-4 text-amber-500" />
+                      <AlertCircle className="w-4 h-4 text-warning" />
                     )}
                   </div>
                 ))}
@@ -458,7 +589,7 @@ export const AgentChat: React.FC = () => {
                   <button className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded text-sm">
                     취소
                   </button>
-                  <button className="flex-1 px-3 py-2 bg-green-600 text-white rounded text-sm hover:bg-green-700">
+                  <button className="flex-1 px-3 py-2 bg-success text-white rounded text-sm hover:bg-success-dark">
                     승인 & 재개
                   </button>
                 </div>
@@ -473,15 +604,15 @@ export const AgentChat: React.FC = () => {
               if (message.cardType === 'clarify' && message.clarifyPlan) {
                 const plan = message.clarifyPlan;
                 return (
-                  <div key={message.id} className="bg-blue-50 border border-blue-400 rounded-xl p-3 max-w-[95%]">
-                    <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide mb-2">
+                  <div key={message.id} className="bg-info-bg border border-info rounded-xl p-3 max-w-[95%]">
+                    <p className="text-xs font-semibold text-accent uppercase tracking-wide mb-2">
                       🤔 이렇게 이해했어요 — 맞나요?
                     </p>
                     <p className="text-sm font-semibold mb-2">{plan.summary}</p>
                     <div className="bg-white/70 rounded-lg p-2 mb-3 space-y-1">
                       {plan.steps.map((step, i) => (
                         <p key={i} className="text-xs text-gray-600 flex gap-2">
-                          <span className="text-blue-500 font-semibold flex-shrink-0">{i + 1}</span>
+                          <span className="text-accent font-semibold flex-shrink-0">{i + 1}</span>
                           {step}
                         </p>
                       ))}
@@ -489,7 +620,7 @@ export const AgentChat: React.FC = () => {
                     <div className="flex gap-2">
                       <button
                         onClick={() => dispatch(confirmClarify())}
-                        className="px-3 py-1.5 bg-blue-600 text-white text-xs rounded-lg font-semibold hover:bg-blue-700"
+                        className="px-3 py-1.5 bg-accent text-white text-xs rounded-lg font-semibold hover:bg-accent"
                       >
                         맞아, 시작해
                       </button>
@@ -504,10 +635,10 @@ export const AgentChat: React.FC = () => {
               // GateCard — 중간 갈림길 선택
               if (message.cardType === 'gate' && message.gateChoices) {
                 return (
-                  <div key={message.id} className="bg-amber-50 border border-amber-400 rounded-xl p-3 max-w-[95%]">
+                  <div key={message.id} className="bg-warning-bg border border-warning rounded-xl p-3 max-w-[95%]">
                     <div className="flex items-center gap-2 mb-2">
-                      <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                      <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide">
+                      <div className="w-2 h-2 rounded-full bg-warning animate-pulse" />
+                      <p className="text-xs font-semibold text-warning-dark uppercase tracking-wide">
                         잠깐 — 방향 결정이 필요해요
                       </p>
                     </div>
@@ -517,17 +648,17 @@ export const AgentChat: React.FC = () => {
                         <button
                           key={choice.id}
                           onClick={() => dispatch(selectGateChoice({ choiceLabel: choice.label }))}
-                          className={`p-2 rounded-lg border text-left hover:border-green-400 hover:bg-green-50 transition-colors ${
+                          className={`p-2 rounded-lg border text-left hover:border-success hover:bg-success-bg transition-colors ${
                             choice.effectType === 'good'
-                              ? 'border-green-300 bg-green-50/50'
+                              ? 'border-success bg-success-bg/50'
                               : 'border-gray-200 bg-white'
                           }`}
                         >
                           <p className="text-xs font-semibold mb-1">{choice.label}</p>
                           <p className="text-xs text-gray-400 mb-1">{choice.subLabel}</p>
                           <p className={`text-xs ${
-                            choice.effectType === 'good' ? 'text-green-600' :
-                            choice.effectType === 'warn' ? 'text-amber-600' : 'text-gray-500'
+                            choice.effectType === 'good' ? 'text-success' :
+                            choice.effectType === 'warn' ? 'text-warning' : 'text-gray-500'
                           }`}>
                             {choice.effect}
                           </p>
@@ -541,21 +672,30 @@ export const AgentChat: React.FC = () => {
                 );
               }
 
-              // 일반 텍스트 버블 (기존 그대로)
+              // 일반 텍스트 버블 - Assistant는 MessageRenderer 사용
               return (
                 <div
                   key={message.id}
                   className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
-                  <div className={`max-w-[80%] rounded-lg px-4 py-2 ${
-                    message.role === 'user' ? 'bg-blue-600 text-white' : 'bg-white'
+                  <div className={`max-w-[80%] rounded-lg ${
+                    message.role === 'user' ? 'bg-accent text-white px-4 py-2' : 'bg-white'
                   }`}>
-                    <p className="text-sm whitespace-pre-line">{message.content}</p>
-                    <p className={`text-xs mt-1 ${
-                      message.role === 'user' ? 'text-blue-100' : 'text-gray-400'
-                    }`}>
-                      {message.timestamp}
-                    </p>
+                    {message.role === 'assistant' ? (
+                      <div className="px-4 py-3">
+                        <MessageRenderer content={message.content || ''} />
+                        <p className="text-xs text-gray-400 mt-3">
+                          {message.timestamp}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-sm whitespace-pre-line">{message.content}</p>
+                        <p className="text-xs mt-1 opacity-80">
+                          {message.timestamp}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -610,7 +750,7 @@ export const AgentChat: React.FC = () => {
                 onChange={(e) => dispatch(setInputValue(e.target.value))}
                 onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                 placeholder="무엇을 도와드릴까요?"
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent"
               />
               <button
                 onClick={() => dispatch(setInputValue(''))}
@@ -620,7 +760,7 @@ export const AgentChat: React.FC = () => {
               </button>
               <button
                 onClick={handleSendMessage}
-                className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                className="p-2 bg-accent text-white rounded-lg hover:bg-accent"
               >
                 <Send className="w-5 h-5" />
               </button>
@@ -628,14 +768,45 @@ export const AgentChat: React.FC = () => {
           </div>
         </div>
 
+        {/* First Resizer - 채팅과 작업 패널 사이 */}
+        <div
+          className={`w-1 bg-gray-300 hover:bg-accent transition-colors relative cursor-col-resize ${
+            isResizingChat ? 'bg-accent' : ''
+          }`}
+          onMouseDown={handleChatResizeStart}
+        >
+          <div className="absolute inset-y-0 left-[-2px] right-[-2px] z-10" />
+        </div>
+
         {/* Task Panel - TODO List */}
-        <div className="w-[40%] bg-white flex flex-col">
+        <div
+          className="bg-white flex flex-col h-full"
+          style={{ width: `${taskPanelWidth}%` }}
+        >
           <div className="px-6 py-4 border-b border-gray-200">
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold">작업 내용</h3>
-              <span className="text-sm text-gray-500">
-                {tasks.filter(t => t.status === 'done').length}/{tasks.length} 완료
-              </span>
+              <div className="flex items-center gap-3">
+                <h3 className="font-semibold">작업 내용</h3>
+                <span className={`text-sm font-medium ${
+                  tasks.every(t => t.status === 'done') ? 'text-success-dark' : 'text-gray-600'
+                }`}>
+                  ({tasks.filter(t => t.status === 'done').length}/{tasks.length})
+                  {tasks.every(t => t.status === 'done') ? ' 완료' :
+                   tasks.some(t => t.status === 'running') ? ' 진행 중' : ' 대기 중'}
+                </span>
+                <span className="text-sm text-gray-500">
+                  {tasks.length > 0 ? Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100) : 0}%
+                </span>
+              </div>
+              <div className="w-48">
+                <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+                  <div className={`h-full rounded-full transition-all duration-500 ease-out ${
+                    tasks.every(t => t.status === 'done') ? 'bg-success' : 'bg-accent'
+                  }`}
+                    style={{ width: `${tasks.length > 0 ? (tasks.filter(t => t.status === 'done').length / tasks.length) * 100 : 0}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -646,7 +817,7 @@ export const AgentChat: React.FC = () => {
                 <div
                   key={task.id}
                   className={`flex items-start gap-3 p-3 rounded-lg transition-all ${
-                    task.status === 'running' ? 'bg-blue-50 border border-blue-200' :
+                    task.status === 'running' ? 'bg-info-bg border border-info' :
                     task.status === 'done' ? 'opacity-60' : ''
                   }`}
                 >
@@ -659,12 +830,12 @@ export const AgentChat: React.FC = () => {
                         <span
                           key={tag}
                           className={`text-xs px-2 py-0.5 rounded font-medium ${
-                            tag === 'API' ? 'bg-blue-100 text-blue-700' :
-                            tag === '연동' ? 'bg-green-100 text-green-700' :
+                            tag === 'API' ? 'bg-info-bg text-accent' :
+                            tag === '연동' ? 'bg-success-bg text-success-dark' :
                             tag === '데이터' ? 'bg-indigo-100 text-indigo-700' :
                             tag === '수집' ? 'bg-purple-100 text-purple-700' :
-                            tag === '분석' ? 'bg-amber-100 text-amber-700' :
-                            tag === 'AI' ? 'bg-red-100 text-red-700' :
+                            tag === '분석' ? 'bg-warning-bg text-warning-dark' :
+                            tag === 'AI' ? 'bg-danger-bg text-danger-dark' :
                             tag === '진단' ? 'bg-pink-100 text-pink-700' :
                             tag === '가이드' ? 'bg-emerald-100 text-emerald-700' :
                             tag === '타겟팅' ? 'bg-cyan-100 text-cyan-700' :
@@ -692,17 +863,17 @@ export const AgentChat: React.FC = () => {
 
               {/* HITL 알림 */}
               {layers.execution.status === 'waiting_hitl' && (
-                <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                <div className="mt-4 p-3 bg-warning-bg border border-warning rounded-lg">
                   <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-amber-600" />
-                    <span className="text-sm font-medium text-amber-700">HITL 승인 대기 중</span>
+                    <AlertCircle className="w-4 h-4 text-warning" />
+                    <span className="text-sm font-medium text-warning-dark">HITL 승인 대기 중</span>
                   </div>
-                  <p className="text-xs text-amber-600 mt-1">
+                  <p className="text-xs text-warning-dark mt-1">
                     생성된 소재 3종이 HITL 센터에서 승인 대기 중입니다.
                   </p>
                   <button
                     onClick={() => window.location.href = '/hitl'}
-                    className="mt-2 px-3 py-1 bg-amber-600 text-white text-xs rounded-lg hover:bg-amber-700"
+                    className="mt-2 px-3 py-1 bg-warning text-white text-xs rounded-lg hover:bg-warning-dark"
                   >
                     HITL 센터로 이동 →
                   </button>
@@ -710,48 +881,29 @@ export const AgentChat: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
 
-          {/* System Logs */}
-          <div className="border-t border-gray-200">
-            <div
-              className="px-6 py-3 flex items-center justify-between cursor-pointer hover:bg-gray-50"
-              onClick={() => setShowLogs(!showLogs)}
-            >
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-                <span className="text-sm font-medium">System Logs</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-gray-500">tail -f system.log</span>
-                {showLogs ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </div>
-            </div>
-            {showLogs && (
-              <div className="px-6 pb-4 max-h-48 overflow-y-auto">
-                <div className="bg-gray-900 text-green-400 p-3 rounded text-xs font-mono space-y-1">
-                  {logs.map((log, index) => (
-                    <div key={index} className={
-                      log.type === 'error' ? 'text-red-400' :
-                      log.type === 'warn' ? 'text-amber-400' :
-                      log.type === 'success' ? 'text-blue-400' : ''
-                    }>
-                      [{log.time}] {log.message}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+        {/* Second Resizer - 작업과 미리보기 패널 사이 */}
+        <div
+          className={`w-1 bg-gray-300 hover:bg-accent transition-colors relative cursor-col-resize ${
+            isResizingTask ? 'bg-accent' : ''
+          }`}
+          onMouseDown={handleTaskResizeStart}
+        >
+          <div className="absolute inset-y-0 left-[-2px] right-[-2px] z-10" />
         </div>
 
         {/* Layer Preview Panel */}
-        <div className="w-[30%] bg-gray-50 flex flex-col">
+        <div
+          className="bg-gray-50 flex flex-col h-full"
+          style={{ width: `${100 - chatPanelWidth - taskPanelWidth}%` }}
+        >
           <div className="px-6 py-4 bg-white border-b border-gray-200">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">단계별 결과 미리보기</h3>
               <div className="flex items-center gap-2">
                 {wsConnected ? (
-                  <div className="flex items-center gap-1 text-xs text-green-600">
+                  <div className="flex items-center gap-1 text-xs text-success">
                     <Wifi className="w-3 h-3" />
                     <span>연결됨</span>
                   </div>
@@ -824,7 +976,6 @@ export const AgentChat: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
     </ErrorBoundary>
   );
 };

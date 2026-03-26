@@ -1,10 +1,32 @@
-import React, { useState } from 'react';
-import { MOCK_BUDGET_SIMULATION } from '../../constants/mock';
+import React, { useState, useEffect } from 'react';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../app/store';
 import { TrendingUp, TrendingDown, Target } from 'lucide-react';
 
 export const BudgetSimulationTab: React.FC = () => {
-  const [allocations, setAllocations] = useState(MOCK_BUDGET_SIMULATION.allocations);
-  const [predicted, setPredicted] = useState(MOCK_BUDGET_SIMULATION.predicted);
+  const clientData = useSelector((state: RootState) => state.client.currentClientData);
+  const budgetSimulation = clientData?.budgetSimulation || {
+    allocations: [],
+    predicted: {
+      roas: 0,
+      roasDelta: 0,
+      conversions: 0,
+      conversionsDelta: 0,
+      cpa: 0,
+      cpaDelta: 0,
+    }
+  };
+
+  const [allocations, setAllocations] = useState(budgetSimulation.allocations);
+  const [predicted, setPredicted] = useState(budgetSimulation.predicted);
+
+  // 클라이언트 변경 시 데이터 업데이트
+  useEffect(() => {
+    if (clientData?.budgetSimulation) {
+      setAllocations(clientData.budgetSimulation.allocations);
+      setPredicted(clientData.budgetSimulation.predicted);
+    }
+  }, [clientData]);
 
   const handleSliderChange = (channel: string, value: number) => {
     // 소수점 1자리로 반올림
@@ -32,9 +54,9 @@ export const BudgetSimulationTab: React.FC = () => {
 
     // 예측값 재계산 (시뮬레이션)
     const googleChange = newAllocations.find(a => a.channel === 'google')!.simulatedPct -
-                         MOCK_BUDGET_SIMULATION.allocations.find(a => a.channel === 'google')!.currentPct;
+                         budgetSimulation.allocations.find((a: any) => a.channel === 'google')!.currentPct;
     const metaChange = newAllocations.find(a => a.channel === 'meta')!.simulatedPct -
-                       MOCK_BUDGET_SIMULATION.allocations.find(a => a.channel === 'meta')!.currentPct;
+                       budgetSimulation.allocations.find((a: any) => a.channel === 'meta')!.currentPct;
 
     setPredicted({
       roas: Math.round((4.2 + (googleChange * 0.02) + (metaChange * 0.015)) * 10) / 10,
@@ -48,10 +70,10 @@ export const BudgetSimulationTab: React.FC = () => {
 
   const getChannelColor = (channel: string) => {
     switch (channel) {
-      case 'naver': return 'text-green-600';
+      case 'naver': return 'text-success-dark';
       case 'kakao': return 'text-yellow-600';
-      case 'meta': return 'text-blue-600';
-      case 'google': return 'text-blue-700';
+      case 'meta': return 'text-accent';
+      case 'google': return 'text-accent';
       default: return 'text-gray-600';
     }
   };
@@ -85,12 +107,12 @@ export const BudgetSimulationTab: React.FC = () => {
                     <span className="text-sm text-gray-500">{allocation.currentPct.toFixed(1)}%</span>
                     <span className="text-sm">→</span>
                     <span className={`text-sm font-semibold ${
-                      change > 0 ? 'text-green-600' : change < 0 ? 'text-red-600' : 'text-gray-600'
+                      change > 0 ? 'text-success-dark' : change < 0 ? 'text-danger' : 'text-gray-600'
                     }`}>
                       {allocation.simulatedPct.toFixed(1)}%
                     </span>
                     {change !== 0 && (
-                      <span className={`text-xs ${change > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      <span className={`text-xs ${change > 0 ? 'text-success-dark' : 'text-danger'}`}>
                         ({change > 0 ? '+' : ''}{change.toFixed(1)}%)
                       </span>
                     )}
@@ -106,7 +128,7 @@ export const BudgetSimulationTab: React.FC = () => {
                     onChange={(e) => handleSliderChange(allocation.channel, Number(e.target.value))}
                     className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
                     style={{
-                      background: `linear-gradient(to right, #4F46E5 0%, #4F46E5 ${allocation.simulatedPct * 2}%, #E5E7EB ${allocation.simulatedPct * 2}%, #E5E7EB 100%)`
+                      background: `linear-gradient(to right, #4a90d9 0%, #4a90d9 ${allocation.simulatedPct * 2}%, #E5E7EB ${allocation.simulatedPct * 2}%, #E5E7EB 100%)`
                     }}
                   />
                   <span className="text-sm font-medium w-12 text-right">
@@ -123,8 +145,8 @@ export const BudgetSimulationTab: React.FC = () => {
               <span className="text-sm text-gray-600">예산 합계</span>
               <span className={`font-semibold ${
                 Math.round(allocations.reduce((sum, a) => sum + a.simulatedPct, 0) * 10) / 10 === 100
-                  ? 'text-green-600'
-                  : 'text-red-600'
+                  ? 'text-success'
+                  : 'text-danger'
               }`}>
                 {(allocations.reduce((sum, a) => sum + a.simulatedPct, 0)).toFixed(1)}%
               </span>
@@ -138,12 +160,12 @@ export const BudgetSimulationTab: React.FC = () => {
           <div className="p-3 bg-white border border-gray-200 rounded-lg">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-indigo-600" />
+                <TrendingUp className="w-4 h-4 text-accent" />
                 <h4 className="font-medium text-sm">예상 ROAS</h4>
               </div>
               <div className="text-right">
                 <p className="text-xl font-bold">{predicted.roas.toFixed(1)}x</p>
-                <p className={`text-xs ${predicted.roasDelta > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                <p className={`text-xs ${predicted.roasDelta > 0 ? 'text-success-dark' : 'text-danger'}`}>
                   {predicted.roasDelta > 0 ? '+' : ''}{predicted.roasDelta.toFixed(1)}x
                 </p>
               </div>
@@ -154,12 +176,12 @@ export const BudgetSimulationTab: React.FC = () => {
           <div className="p-3 bg-white border border-gray-200 rounded-lg">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-indigo-600" />
+                <Target className="w-4 h-4 text-accent" />
                 <h4 className="font-medium text-sm">예상 전환수</h4>
               </div>
               <div className="text-right">
                 <p className="text-xl font-bold">{predicted.conversions}건</p>
-                <p className={`text-xs ${predicted.conversionsDelta > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                <p className={`text-xs ${predicted.conversionsDelta > 0 ? 'text-success-dark' : 'text-danger'}`}>
                   {predicted.conversionsDelta > 0 ? '+' : ''}{predicted.conversionsDelta}건
                 </p>
               </div>
@@ -170,12 +192,12 @@ export const BudgetSimulationTab: React.FC = () => {
           <div className="p-3 bg-white border border-gray-200 rounded-lg">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <TrendingDown className="w-4 h-4 text-indigo-600" />
+                <TrendingDown className="w-4 h-4 text-accent" />
                 <h4 className="font-medium text-sm">예상 CPA</h4>
               </div>
               <div className="text-right">
                 <p className="text-xl font-bold">₩{predicted.cpa.toLocaleString()}</p>
-                <p className={`text-xs ${predicted.cpaDelta < 0 ? 'text-green-600' : 'text-red-600'}`}>
+                <p className={`text-xs ${predicted.cpaDelta < 0 ? 'text-success-dark' : 'text-danger'}`}>
                   {predicted.cpaDelta > 0 ? '+' : ''}₩{predicted.cpaDelta.toLocaleString()}
                 </p>
               </div>
@@ -186,14 +208,14 @@ export const BudgetSimulationTab: React.FC = () => {
           <div className="flex gap-2">
             <button
               onClick={handleApplySimulation}
-              className="flex-1 px-4 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 transition-colors text-sm"
+              className="flex-1 px-4 py-2.5 bg-accent text-white rounded-lg font-medium hover:bg-accent/90 transition-colors text-sm"
             >
               승인 요청
             </button>
             <button
               onClick={() => {
-                setAllocations(MOCK_BUDGET_SIMULATION.allocations);
-                setPredicted(MOCK_BUDGET_SIMULATION.predicted);
+                setAllocations(budgetSimulation.allocations);
+                setPredicted(budgetSimulation.predicted);
               }}
               className="flex-1 px-4 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-300 transition-colors text-sm"
             >
@@ -204,8 +226,8 @@ export const BudgetSimulationTab: React.FC = () => {
       </div>
 
       {/* AI 권고 사항 */}
-      <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-        <p className="text-sm text-blue-800">
+      <div className="p-4 bg-info-bg border border-info rounded-lg">
+        <p className="text-sm text-accent">
           <strong>AI 권고:</strong> 구글과 메타 채널의 예산을 증액하고 네이버와 카카오를 감축하면
           ROAS {predicted.roasDelta.toFixed(1)}x 개선과 전환 {predicted.conversionsDelta}건 증가가 예상됩니다.
         </p>

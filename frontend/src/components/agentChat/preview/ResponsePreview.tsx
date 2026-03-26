@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, Image, BarChart3, FileSpreadsheet, Video } from 'lucide-react';
+import { FileText, Image, BarChart3, FileSpreadsheet, Video, Sparkles } from 'lucide-react';
 import type { ResponseOutput } from '../../../types';
 
 interface ResponsePreviewProps {
@@ -9,14 +9,15 @@ interface ResponsePreviewProps {
 export const ResponsePreview: React.FC<ResponsePreviewProps> = ({ data }) => {
   if (!data) {
     return (
-      <div className="text-sm text-gray-400">
-        결과 생성 대기 중...
+      <div className="text-center py-8 text-sm text-gray-400">
+        <Sparkles className="w-8 h-8 mx-auto mb-2 text-gray-300 animate-pulse" />
+        <div>결과 생성 대기 중...</div>
       </div>
     );
   }
 
   const getOutputIcon = () => {
-    switch (data.outputType) {
+    switch (data?.outputType) {
       case 'text':
         return <FileText className="w-5 h-5 text-gray-600" />;
       case 'image':
@@ -182,15 +183,17 @@ export const ResponsePreview: React.FC<ResponsePreviewProps> = ({ data }) => {
   return (
     <div className="space-y-4">
       {/* 출력 타입 헤더 */}
-      <div className="flex items-center gap-3 pb-3 border-b border-gray-200">
-        {getOutputIcon()}
-        <div>
-          <div className="font-medium text-sm">결과물 타입: {data.outputType.toUpperCase()}</div>
-          {data.format && (
-            <div className="text-xs text-gray-500">형식: {data.format}</div>
-          )}
+      {data?.outputType && (
+        <div className="flex items-center gap-3 pb-3 border-b border-gray-200">
+          {getOutputIcon()}
+          <div>
+            <div className="font-medium text-sm">결과물 타입: {data.outputType.toUpperCase()}</div>
+            {data.format && (
+              <div className="text-xs text-gray-500">형식: {data.format}</div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 미리보기 영역 */}
       {renderPreview()}

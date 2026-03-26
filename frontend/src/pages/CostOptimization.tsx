@@ -1,17 +1,20 @@
 import React from 'react';
+import { useSelector } from 'react-redux';
+import { RootState } from '../app/store';
 import { BudgetSimulationTab } from '../components/cost/BudgetSimulationTab';
-import { TrendingDown, DollarSign, Users } from 'lucide-react';
+import { TrendingDown, DollarSign } from 'lucide-react';
 
 export const CostOptimization: React.FC = () => {
+  const clientData = useSelector((state: RootState) => state.client.currentClientData);
   return (
     <div className="p-6 space-y-6">
-      {/* 1행: 무전환 지출 분석 & 동종업종 벤치마킹 */}
+      {/* 무전환 지출 분석 & AI 예산 재배분 제안 - 2열 */}
       <div className="grid grid-cols-2 gap-6">
-        {/* 섹션 1: 무전환 지출 분석 */}
+        {/* 무전환 지출 분석 */}
         <div className="bg-white rounded-lg shadow border border-gray-200">
           <div className="p-6 border-b border-gray-200">
             <h3 className="text-lg font-semibold flex items-center gap-2">
-              <TrendingDown className="w-5 h-5 text-red-500" />
+              <TrendingDown className="w-5 h-5 text-danger" />
               무전환 지출 분석
             </h3>
           </div>
@@ -28,206 +31,224 @@ export const CostOptimization: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  <tr className="hover:bg-red-50">
-                    <td className="px-3 py-2 text-sm">화장품 세일</td>
-                    <td className="px-3 py-2 text-sm">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 bg-green-500 rounded-full"></span>
-                        네이버
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right text-red-600 font-semibold text-sm">₩456K</td>
-                    <td className="px-3 py-2 text-center">
-                      <button className="text-red-600 hover:text-red-700 text-xs font-medium">중지</button>
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-red-50">
-                    <td className="px-3 py-2 text-sm">스킨케어 할인</td>
-                    <td className="px-3 py-2 text-sm">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 bg-blue-500 rounded-full"></span>
-                        구글
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right text-red-600 font-semibold text-sm">₩312K</td>
-                    <td className="px-3 py-2 text-center">
-                      <button className="text-red-600 hover:text-red-700 text-xs font-medium">중지</button>
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-red-50">
-                    <td className="px-3 py-2 text-sm">무료배송</td>
-                    <td className="px-3 py-2 text-sm">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 bg-yellow-400 rounded-full"></span>
-                        카카오
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right text-red-600 font-semibold text-sm">₩234K</td>
-                    <td className="px-3 py-2 text-center">
-                      <button className="text-red-600 hover:text-red-700 text-xs font-medium">중지</button>
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-red-50">
-                    <td className="px-3 py-2 text-sm">뷰티 이벤트</td>
-                    <td className="px-3 py-2 text-sm">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 bg-blue-600 rounded-full"></span>
-                        메타
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right text-red-600 font-semibold text-sm">₩189K</td>
-                    <td className="px-3 py-2 text-center">
-                      <button className="text-red-600 hover:text-red-700 text-xs font-medium">중지</button>
-                    </td>
-                  </tr>
+                  {clientData?.noConversionKeywords?.slice(0, 4).map((keyword, index) => (
+                    <tr key={index} className="hover:bg-danger-bg">
+                      <td className="px-3 py-2 text-sm">{keyword.keyword}</td>
+                      <td className="px-3 py-2 text-sm">
+                        <span className="inline-flex items-center gap-1">
+                          <span className={`w-2 h-2 rounded-full ${
+                            keyword.channel === 'naver' ? 'bg-naver' :
+                            keyword.channel === 'kakao' ? 'bg-kakao' :
+                            keyword.channel === 'meta' ? 'bg-meta' :
+                            'bg-google'
+                          }`}></span>
+                          {keyword.channel === 'naver' ? '네이버' :
+                           keyword.channel === 'kakao' ? '카카오' :
+                           keyword.channel === 'meta' ? '메타' : '구글'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-right text-danger font-semibold text-sm">
+                        ₩{Math.round(keyword.spend / 1000)}K
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <button className="text-danger hover:text-danger-dark text-xs font-medium">중지</button>
+                      </td>
+                    </tr>
+                  )) || (
+                    <>
+                      <tr className="hover:bg-danger-bg">
+                        <td className="px-3 py-2 text-sm">화장품 세일</td>
+                        <td className="px-3 py-2 text-sm">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 bg-naver rounded-full"></span>
+                            네이버
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right text-danger font-semibold text-sm">₩456K</td>
+                        <td className="px-3 py-2 text-center">
+                          <button className="text-danger hover:text-danger-dark text-xs font-medium">중지</button>
+                        </td>
+                      </tr>
+                      <tr className="hover:bg-danger-bg">
+                        <td className="px-3 py-2 text-sm">스킨케어 할인</td>
+                        <td className="px-3 py-2 text-sm">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 bg-google rounded-full"></span>
+                            구글
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right text-danger font-semibold text-sm">₩312K</td>
+                        <td className="px-3 py-2 text-center">
+                          <button className="text-danger hover:text-danger-dark text-xs font-medium">중지</button>
+                        </td>
+                      </tr>
+                      <tr className="hover:bg-danger-bg">
+                        <td className="px-3 py-2 text-sm">무료배송</td>
+                        <td className="px-3 py-2 text-sm">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 bg-kakao rounded-full"></span>
+                            카카오
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right text-danger font-semibold text-sm">₩234K</td>
+                        <td className="px-3 py-2 text-center">
+                          <button className="text-danger hover:text-danger-dark text-xs font-medium">중지</button>
+                        </td>
+                      </tr>
+                      <tr className="hover:bg-danger-bg">
+                        <td className="px-3 py-2 text-sm">뷰티 이벤트</td>
+                        <td className="px-3 py-2 text-sm">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 bg-meta rounded-full"></span>
+                            메타
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right text-danger font-semibold text-sm">₩189K</td>
+                        <td className="px-3 py-2 text-center">
+                          <button className="text-danger hover:text-danger-dark text-xs font-medium">중지</button>
+                        </td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
               </table>
             </div>
 
             {/* 요약 카드 */}
             <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="p-3 bg-red-50 rounded-lg">
+              <div className="p-3 bg-danger-bg rounded-lg">
                 <p className="text-xs text-gray-600">총 무전환 지출</p>
-                <p className="text-lg font-bold text-red-600">₩1.19M</p>
-                <p className="text-xs text-red-500 mt-1">월 예산의 15%</p>
+                <p className="text-lg font-bold text-danger">₩1.19M</p>
+                <p className="text-xs text-danger-dark mt-1">월 예산의 15%</p>
               </div>
-              <div className="p-3 bg-amber-50 rounded-lg">
+              <div className="p-3 bg-warning-bg rounded-lg">
                 <p className="text-xs text-gray-600">절감 가능액</p>
-                <p className="text-lg font-bold text-amber-600">₩892K</p>
-                <p className="text-xs text-amber-500 mt-1">즉시 중지 권고</p>
+                <p className="text-lg font-bold text-warning">₩892K</p>
+                <p className="text-xs text-warning-dark mt-1">즉시 중지 권고</p>
               </div>
             </div>
 
-            <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-              <p className="text-xs text-amber-800">
+            <div className="mt-4 p-3 bg-warning-bg border border-warning/30 rounded-lg">
+              <p className="text-xs text-warning-dark">
                 <strong>AI 권고:</strong> 4개 키워드 즉시 중지 시 ROAS 12% 개선 예상
               </p>
             </div>
           </div>
         </div>
 
-        {/* 섹션 3: 동종업종 벤치마킹 */}
+        {/* AI 예산 재배분 제안 (채널분석에서 이동) */}
         <div className="bg-white rounded-lg shadow border border-gray-200">
           <div className="p-6 border-b border-gray-200">
-            <h3 className="text-lg font-semibold flex items-center gap-2">
-              <Users className="w-5 h-5 text-blue-500" />
-              동종업종 벤치마킹
-            </h3>
+            <h3 className="text-lg font-semibold">AI 예산 재배분 제안</h3>
           </div>
-          <div className="p-6 space-y-4">
-            {/* 업종 평균 비교 카드 */}
-            <div className="grid grid-cols-3 gap-3">
-              <div className="p-3 bg-gray-50 rounded-lg">
-                <h4 className="text-xs text-gray-600 mb-1">업종 평균</h4>
-                <p className="text-xl font-bold">342%</p>
-                <p className="text-xs text-gray-500">ROAS</p>
-              </div>
-              <div className="p-3 bg-green-50 rounded-lg">
-                <h4 className="text-xs text-gray-600 mb-1">우리</h4>
-                <p className="text-xl font-bold text-green-600">385%</p>
-                <p className="text-xs text-green-600">+43%p</p>
-              </div>
-              <div className="p-3 bg-blue-50 rounded-lg">
-                <h4 className="text-xs text-gray-600 mb-1">상위 10%</h4>
-                <p className="text-xl font-bold text-blue-600">421%</p>
-                <p className="text-xs text-gray-500">목표</p>
-              </div>
-            </div>
-
-            {/* 채널별 업종 평균 대비 차트 */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-medium text-sm mb-3">채널별 업종 평균 대비</h4>
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-3">
-                  <span className="w-14 text-xs">네이버</span>
-                  <div className="flex-1 bg-gray-200 rounded-full h-1.5 relative overflow-hidden">
-                    <div
-                      className="absolute top-0 left-0 h-1.5 bg-green-500 rounded-full"
-                      style={{ width: '100%', transform: 'scaleX(1.15)', transformOrigin: 'left' }}
-                    />
-                  </div>
-                  <span className="text-xs font-medium text-green-600 w-10 text-right">+15%</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="w-14 text-xs">카카오</span>
-                  <div className="flex-1 bg-gray-200 rounded-full h-1.5 relative overflow-hidden">
-                    <div className="absolute top-0 left-0 h-1.5 bg-red-500 rounded-full" style={{ width: '87%' }} />
-                  </div>
-                  <span className="text-xs font-medium text-red-600 w-10 text-right">-13%</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="w-14 text-xs">메타</span>
-                  <div className="flex-1 bg-gray-200 rounded-full h-1.5 relative overflow-hidden">
-                    <div className="absolute top-0 left-0 h-1.5 bg-red-500 rounded-full" style={{ width: '72%' }} />
-                  </div>
-                  <span className="text-xs font-medium text-red-600 w-10 text-right">-28%</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="w-14 text-xs">구글</span>
-                  <div className="flex-1 bg-gray-200 rounded-full h-1.5 relative overflow-hidden">
-                    <div
-                      className="absolute top-0 left-0 h-1.5 bg-green-500 rounded-full"
-                      style={{ width: '100%', transform: 'scaleX(1.32)', transformOrigin: 'left' }}
-                    />
-                  </div>
-                  <span className="text-xs font-medium text-green-600 w-10 text-right">+32%</span>
+          <div className="p-6">
+            <div className="grid grid-cols-2 gap-6">
+              <div>
+                <p className="text-sm text-gray-500 mb-3 font-semibold">현재 배분</p>
+                <div className="space-y-3">
+                  {clientData?.budgetReallocation?.current ? (
+                    Object.entries(clientData.budgetReallocation.current).map(([channel, budget], index) => {
+                      const channelLabels = {
+                        naver: '네이버',
+                        kakao: '카카오',
+                        meta: '메타',
+                        google: '구글'
+                      };
+                      return (
+                        <div key={index} className="flex justify-between items-center">
+                          <span className="text-sm">{channelLabels[channel as keyof typeof channelLabels]}</span>
+                          <span className="text-sm font-medium">₩{Math.round(budget / 1000)}K</span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">네이버</span>
+                        <span className="text-sm font-medium">₩780K</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">카카오</span>
+                        <span className="text-sm font-medium">₩510K</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">메타</span>
+                        <span className="text-sm font-medium">₩610K</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">구글</span>
+                        <span className="text-sm font-medium">₩240K</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
-            </div>
-
-            {/* 추가 지표 */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="border border-gray-200 rounded-lg p-3">
-                <h5 className="font-medium text-xs mb-2">CPA 비교</h5>
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-gray-600">업종</span>
-                    <span>₩12.5K</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-gray-600">우리</span>
-                    <span className="text-green-600 font-medium">₩8.6K</span>
-                  </div>
-                  <div className="flex justify-between text-xs pt-1 border-t">
-                    <span className="text-gray-600">절감</span>
-                    <span className="text-green-600 font-medium">-31%</span>
-                  </div>
-                </div>
-              </div>
-              <div className="border border-gray-200 rounded-lg p-3">
-                <h5 className="font-medium text-xs mb-2">CVR 비교</h5>
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-gray-600">업종</span>
-                    <span>2.1%</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-gray-600">우리</span>
-                    <span className="text-green-600 font-medium">2.8%</span>
-                  </div>
-                  <div className="flex justify-between text-xs pt-1 border-t">
-                    <span className="text-gray-600">우위</span>
-                    <span className="text-green-600 font-medium">+33%</span>
-                  </div>
+              <div>
+                <p className="text-sm text-gray-500 mb-3 font-semibold">AI 추천 배분</p>
+                <div className="space-y-3">
+                  {clientData?.budgetReallocation?.recommended ? (
+                    Object.entries(clientData.budgetReallocation.recommended).map(([channel, budget], index) => {
+                      const channelLabels = {
+                        naver: '네이버',
+                        kakao: '카카오',
+                        meta: '메타',
+                        google: '구글'
+                      };
+                      const currentBudget = clientData?.budgetReallocation?.current?.[channel as keyof typeof clientData.budgetReallocation.current] || 0;
+                      const diff = budget - currentBudget;
+                      return (
+                        <div key={index} className="flex justify-between items-center">
+                          <span className="text-sm">{channelLabels[channel as keyof typeof channelLabels]}</span>
+                          <span className={`text-sm font-medium ${diff > 0 ? 'text-success' : diff < 0 ? 'text-danger' : ''}`}>
+                            ₩{Math.round(budget / 1000)}K {diff !== 0 && `(${diff > 0 ? '+' : ''}${Math.round(diff / 1000)}K)`}
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">네이버</span>
+                        <span className="text-sm font-medium">₩780K</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">카카오</span>
+                        <span className="text-sm font-medium">₩360K (-150K)</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">메타</span>
+                        <span className="text-sm font-medium text-red-600">₩460K (-150K)</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm">구글</span>
+                        <span className="text-sm font-medium text-green-600">₩540K (+300K)</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* 인사이트 */}
-            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
-              <p className="text-xs text-blue-800">
-                <strong>인사이트:</strong> 메타 채널만 업종 평균 이하. 타겟팅 재검토 필요
+            <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+              <p className="text-sm text-green-800 font-medium">
+                예상 효과: {clientData?.budgetReallocation?.expectedEffect
+                  ? `ROAS +${clientData.budgetReallocation.expectedEffect.roasChange}%p, 전환 +${clientData.budgetReallocation.expectedEffect.conversionsChange}건`
+                  : 'ROAS 385% → 412% (+27%p), 전환수 +18건, CPA -8%'}
               </p>
             </div>
+
+            <button className="w-full mt-6 bg-accent text-white py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors">
+              승인 → 자동 적용
+            </button>
           </div>
         </div>
       </div>
 
-      {/* 2행: 예산 재배치 시뮬레이션 - 전체 너비 */}
+      {/* 예산 재배치 시뮬레이션 - 전체 너비 */}
       <div className="bg-white rounded-lg shadow border border-gray-200">
         <div className="p-6 border-b border-gray-200">
           <h3 className="text-lg font-semibold flex items-center gap-2">
-            <DollarSign className="w-5 h-5 text-green-500" />
+            <DollarSign className="w-5 h-5 text-success" />
             예산 재배치 시뮬레이션
           </h3>
         </div>
