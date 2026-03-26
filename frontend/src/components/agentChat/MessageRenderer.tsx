@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, AlertCircle, TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { Check } from 'lucide-react';
 
 interface MessageRendererProps {
   content: string;

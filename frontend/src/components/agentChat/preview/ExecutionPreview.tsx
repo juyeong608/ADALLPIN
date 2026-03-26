@@ -104,13 +104,13 @@ export const ExecutionPreview: React.FC<ExecutionPreviewProps> = ({ data }) => {
                   <div className="font-medium text-sm text-gray-900">{step.name || key}</div>
                 </div>
 
-                {/* 실행 시간 정보 */}
-                {(step.startTime || step.endTime) && (
+                {/* 실행 시간 정보 - 타입에 없으므로 제거 또는 주석 처리 */}
+                {/* {(step.startTime || step.endTime) && (
                   <div className="text-xs text-gray-500 mt-1">
                     {step.startTime && `시작: ${new Date(step.startTime).toLocaleTimeString('ko-KR')}`}
                     {step.endTime && ` → 완료: ${new Date(step.endTime).toLocaleTimeString('ko-KR')}`}
                   </div>
-                )}
+                )} */}
 
                 {/* 결과 표시 */}
                 {step.result && (
@@ -151,8 +151,8 @@ export const ExecutionPreview: React.FC<ExecutionPreviewProps> = ({ data }) => {
         ))}
       </div>
 
-      {/* 실행 메트릭 */}
-      {data.metrics && (
+      {/* 실행 메트릭 - 타입에 없으므로 제거 또는 주석 처리 */}
+      {/* {data.metrics && (
         <div className="bg-gradient-to-r from-gray-50 to-white rounded-lg p-3 border border-gray-200">
           <div className="text-xs font-medium text-gray-500 mb-2">성능 지표</div>
           <div className="grid grid-cols-3 gap-2">
@@ -170,13 +170,13 @@ export const ExecutionPreview: React.FC<ExecutionPreviewProps> = ({ data }) => {
             </div>
           </div>
         </div>
-      )}
+      )} */}
 
       {/* AI 실행 로그 */}
       <div className="bg-gray-900 rounded-lg p-3">
         <div className="text-xs font-mono space-y-1">
           <div className="text-green-400">[SYSTEM] Execution pipeline active</div>
-          {steps.map(([key, step], i) => (
+          {steps.map(([key, step]) => (
             <div key={key} className={
               step.status === 'completed' ? 'text-blue-400' :
               step.status === 'running' ? 'text-yellow-400 animate-pulse' :

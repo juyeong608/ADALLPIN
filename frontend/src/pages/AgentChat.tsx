@@ -31,7 +31,6 @@ export const AgentChat: React.FC = () => {
     messages,
     todos,
     tasks,
-    logs,
     controlMode,
     inputValue,
     layers,
