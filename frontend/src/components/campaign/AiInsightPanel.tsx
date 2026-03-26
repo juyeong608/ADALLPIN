@@ -5,7 +5,8 @@ import { AlertItem } from '../common/AlertItem';
 import { useNavigate } from 'react-router-dom';
 
 export const AiInsightPanel: React.FC = () => {
-  const insights = useSelector((state: RootState) => state.campaign.aiInsights);
+  const clientData = useSelector((state: RootState) => state.client.currentClientData);
+  const insights = clientData?.insights || [];
   const navigate = useNavigate();
 
   const handleInsightClick = (type: string) => {

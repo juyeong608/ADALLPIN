@@ -4,13 +4,6 @@ import { RootState } from '../../app/store';
 import { Badge } from '../common/Badge';
 import { ProgressBar } from '../common/ProgressBar';
 
-const channelColors = {
-  naver: 'bg-[#03CF5D]',
-  kakao: 'bg-[#FFCD00]',
-  meta: 'bg-[#1877F2]',
-  google: 'bg-[#4285F4]',
-};
-
 const channelNames = {
   naver: '네이버',
   kakao: '카카오',
@@ -19,7 +12,8 @@ const channelNames = {
 };
 
 export const ChannelTable: React.FC = () => {
-  const channels = useSelector((state: RootState) => state.campaign.channels);
+  const clientData = useSelector((state: RootState) => state.client.currentClientData);
+  const channels = clientData?.channels || [];
 
   return (
     <div className="bg-white rounded-lg shadow border border-gray-200">
@@ -44,10 +38,7 @@ export const ChannelTable: React.FC = () => {
             {channels.map(channel => (
               <tr key={channel.channel} className="border-b border-gray-100 hover:bg-gray-50">
                 <td className="px-6 py-4">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-3 h-3 rounded-full ${channelColors[channel.channel]}`} />
-                    <span className="font-medium">{channelNames[channel.channel]}</span>
-                  </div>
+                  <span className="font-medium">{channelNames[channel.channel]}</span>
                 </td>
                 <td className="px-6 py-4">
                   <Badge
@@ -65,8 +56,8 @@ export const ChannelTable: React.FC = () => {
                 </td>
                 <td className="px-6 py-4 text-right">
                   <span className={
-                    channel.roas < 300 ? 'text-red-600 font-semibold' :
-                    channel.roas > 400 ? 'text-green-600 font-semibold' : ''
+                    channel.roas < 300 ? 'text-danger font-semibold' :
+                    channel.roas > 400 ? 'text-success font-semibold' : ''
                   }>
                     {channel.roas}%
                   </span>

@@ -24,9 +24,9 @@ const TimerStrip = ({
   };
   const style =
     urgency === 'critical'
-      ? 'bg-red-50 border border-red-200 text-red-700'
+      ? 'bg-danger-bg border border-danger/30 text-danger'
       : urgency === 'warning'
-      ? 'bg-amber-50 border border-amber-200 text-amber-700'
+      ? 'bg-warning-bg border border-warning/30 text-warning'
       : 'bg-gray-50 border border-gray-200 text-gray-500';
   return (
     <div className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs mb-4 ${style}`}>
@@ -48,12 +48,12 @@ const ReportEditor = ({ itemId }: { itemId: string }) => {
         value={content}
         onChange={(e) => setContent(e.target.value)}
         rows={5}
-        className="w-full text-sm p-3 border border-blue-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none"
+        className="w-full text-sm p-3 border border-accent rounded-lg focus:outline-none focus:ring-2 focus:ring-accent resize-none"
       />
       <div className="flex gap-2 mt-3">
         <button
           onClick={() => dispatch(approveItem(itemId))}
-          className="flex-1 bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700"
+          className="flex-1 bg-accent text-white py-2 rounded-lg text-sm font-medium hover:bg-accent"
         >
           확인 후 발송
         </button>
@@ -79,22 +79,22 @@ const BudgetChoiceSelector = ({ item }: { item: HitlItem }) => {
             onClick={() => setSelected(choice.id)}
             className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
               selected === choice.id
-                ? 'border-green-500 bg-green-50'
+                ? 'border-success bg-success-bg'
                 : choice.isRecommended
-                ? 'border-green-200 bg-green-50/30 hover:border-green-400'
+                ? 'border-success/30 bg-success-bg/30 hover:border-success/50'
                 : 'border-gray-200 hover:border-gray-300'
             }`}
           >
             {choice.isRecommended && (
-              <span className="text-xs font-semibold text-green-600 bg-green-100 px-2 py-0.5 rounded-full mb-2 inline-block">
+              <span className="text-xs font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full mb-2 inline-block">
                 AI 추천
               </span>
             )}
             <p className="font-semibold text-sm mb-1">{choice.label}</p>
             <p className="text-xs text-gray-500 mb-2">{choice.description}</p>
             <p className={`text-xs font-medium ${
-              choice.effectType === 'positive' ? 'text-green-600' :
-              choice.effectType === 'warning' ? 'text-amber-600' : 'text-gray-500'
+              choice.effectType === 'positive' ? 'text-success' :
+              choice.effectType === 'warning' ? 'text-warning' : 'text-gray-500'
             }`}>
               {choice.effect}
             </p>
@@ -102,7 +102,7 @@ const BudgetChoiceSelector = ({ item }: { item: HitlItem }) => {
         ))}
       </div>
       {item.consequence && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700 mb-4">
+        <div className="bg-warning-bg border border-warning/30 rounded-lg px-3 py-2 text-xs text-warning mb-4">
           ⚠ 선택하지 않으면: {item.consequence}
         </div>
       )}
@@ -110,7 +110,7 @@ const BudgetChoiceSelector = ({ item }: { item: HitlItem }) => {
         <button
           onClick={() => selected && dispatch(approveItem(item.id))}
           disabled={!selected}
-          className="flex-1 bg-blue-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex-1 bg-accent text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {selected ? '선택 확정' : '선택지를 골라주세요'}
         </button>
@@ -146,8 +146,8 @@ export const HitlCenter: React.FC = () => {
 
   const getTypeIcon = (type: string) => {
     const colors = {
-      creative: 'bg-blue-100 text-blue-600',
-      budget: 'bg-amber-100 text-amber-600',
+      creative: 'bg-luminous-blue/10 text-luminous-blue',
+      budget: 'bg-warning/10 text-warning',
       report: 'bg-gray-100 text-gray-600',
       campaign: 'bg-purple-100 text-purple-600',
     };
@@ -164,8 +164,8 @@ export const HitlCenter: React.FC = () => {
   };
 
   const getWaitTimeColor = (minutes: number) => {
-    if (minutes >= 180) return 'text-red-600 bg-red-50';
-    if (minutes >= 60) return 'text-amber-600 bg-amber-50';
+    if (minutes >= 180) return 'text-danger-dark bg-danger-bg';
+    if (minutes >= 60) return 'text-warning-dark bg-warning-bg';
     return 'text-gray-600 bg-gray-50';
   };
 
@@ -175,7 +175,7 @@ export const HitlCenter: React.FC = () => {
       <div className="px-6 py-4 bg-white border-b border-gray-200">
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-4">
-            <h2 className="text-xl font-bold">HITL 승인 센터</h2>
+            <h2 className="text-xl font-bold">사용자 개입 센터</h2>
             <Badge variant="danger" size="md">
               긴급 {items.filter(i => i.waitMinutes >= 180).length}건
             </Badge>
@@ -195,7 +195,7 @@ export const HitlCenter: React.FC = () => {
               onClick={() => dispatch(setActiveTab(tab.key as any))}
               className={`px-4 py-3 text-sm font-medium transition-colors ${
                 activeTab === tab.key
-                  ? 'text-blue-600 border-b-2 border-blue-600'
+                  ? 'text-accent border-b-2 border-accent'
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
@@ -215,7 +215,7 @@ export const HitlCenter: React.FC = () => {
                 key={item.id}
                 onClick={() => dispatch(selectItem(item.id))}
                 className={`bg-white rounded-lg p-4 cursor-pointer transition-all ${
-                  selectedId === item.id ? 'ring-2 ring-blue-500 shadow-md' : 'hover:shadow'
+                  selectedId === item.id ? 'ring-2 ring-accent shadow-md' : 'hover:shadow'
                 }`}
               >
                 <div className="flex gap-3">
@@ -278,7 +278,7 @@ export const HitlCenter: React.FC = () => {
                 <div className="flex gap-4 mt-4 text-sm text-gray-500">
                   <span>클라이언트: <strong>{selectedItem.clientName}</strong></span>
                   <span>생성 시각: <strong>{selectedItem.createdAt}</strong></span>
-                  <span>대기 시간: <strong className={selectedItem.waitMinutes >= 180 ? 'text-red-600' : ''}>
+                  <span>대기 시간: <strong className={selectedItem.waitMinutes >= 180 ? 'text-danger' : ''}>
                     {selectedItem.waitMinutes}분
                   </strong></span>
                 </div>
@@ -305,7 +305,7 @@ export const HitlCenter: React.FC = () => {
                         </div>
                       ))}
                     </div>
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                    <div className="bg-info-bg border border-info rounded-lg p-4">
                       <h4 className="font-semibold text-sm mb-2">AI 생성 근거</h4>
                       <div className="space-y-2 text-sm">
                         <div className="flex">
@@ -321,8 +321,8 @@ export const HitlCenter: React.FC = () => {
                           <span>의학적 표현, 과장된 효과</span>
                         </div>
                       </div>
-                      <div className="mt-3 pt-3 border-t border-blue-200">
-                        <p className="text-xs text-blue-700">
+                      <div className="mt-3 pt-3 border-t border-info">
+                        <p className="text-xs text-accent">
                           <strong>따봉학습:</strong> 유사 소재 승인 이력 32건 학습 완료
                         </p>
                       </div>
@@ -361,11 +361,11 @@ export const HitlCenter: React.FC = () => {
                           <div className="space-y-2">
                             <div className="flex justify-between">
                               <span>메타</span>
-                              <span className="font-medium text-red-600">₩650,000 (-150K)</span>
+                              <span className="font-medium text-danger">₩650,000 (-150K)</span>
                             </div>
                             <div className="flex justify-between">
                               <span>구글</span>
-                              <span className="font-medium text-green-600">₩450,000 (+150K)</span>
+                              <span className="font-medium text-success-dark">₩450,000 (+150K)</span>
                             </div>
                           </div>
                         </div>
@@ -395,7 +395,7 @@ export const HitlCenter: React.FC = () => {
                 <div className="flex gap-3 mt-6 pt-6 border-t">
                   <button
                     onClick={() => dispatch(approveItem(selectedItem.id))}
-                    className="flex-1 bg-blue-600 text-white py-3 rounded-lg font-medium hover:bg-blue-700 flex items-center justify-center gap-2"
+                    className="flex-1 bg-accent text-white py-3 rounded-lg font-medium hover:bg-accent flex items-center justify-center gap-2"
                   >
                     <CheckCircle className="w-5 h-5" />
                     승인
@@ -405,7 +405,7 @@ export const HitlCenter: React.FC = () => {
                   </button>
                   <button
                     onClick={() => dispatch(rejectItem({ id: selectedItem.id, reason: '조건 미충족' }))}
-                    className="flex-1 bg-red-600 text-white py-3 rounded-lg font-medium hover:bg-red-700 flex items-center justify-center gap-2"
+                    className="flex-1 bg-danger text-white py-3 rounded-lg font-medium hover:bg-danger-dark flex items-center justify-center gap-2"
                   >
                     <XCircle className="w-5 h-5" />
                     반려
