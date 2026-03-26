@@ -14,10 +14,10 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
   height = 'md',
 }) => {
   const colorStyles = {
-    green: 'bg-green-600',
-    blue: 'bg-blue-600',
-    amber: 'bg-amber-500',
-    red: 'bg-red-600',
+    green: 'bg-success',
+    blue: 'bg-luminous-blue',
+    amber: 'bg-warning',
+    red: 'bg-danger',
   };
 
   const heightStyles = {

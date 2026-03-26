@@ -9,6 +9,8 @@ interface KpiCardProps {
   trend?: 'up' | 'down' | 'neutral';
   trendValue?: string;
   aiNote?: string;
+  aiTooltip?: string;
+  className?: string;
 }
 
 export const KpiCard: React.FC<KpiCardProps> = ({
@@ -18,15 +20,17 @@ export const KpiCard: React.FC<KpiCardProps> = ({
   trend,
   trendValue,
   aiNote,
+  aiTooltip,
+  className,
 }) => {
   const TrendIcon = trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
-  const trendColor = trend === 'up' ? 'text-green-600' : trend === 'down' ? 'text-red-600' : 'text-gray-500';
+  const trendColor = trend === 'up' ? 'text-success' : trend === 'down' ? 'text-danger' : 'text-muted-foreground';
 
   return (
-    <div className="bg-white rounded-lg shadow p-4 border border-gray-200">
+    <div className={`bg-white rounded-lg shadow p-4 border border-gray-200 ${className || ''}`}>
       <div className="flex items-center justify-between mb-2">
         <p className="text-sm text-gray-600">{label}</p>
-        {aiNote && <AiTag />}
+        {aiNote && <AiTag tooltip={aiTooltip} />}
       </div>
       <div className="flex items-baseline gap-2 mb-1">
         <h3 className="text-2xl font-bold text-gray-900">
@@ -39,8 +43,8 @@ export const KpiCard: React.FC<KpiCardProps> = ({
           </div>
         )}
       </div>
-      {subText && <p className="text-sm text-gray-500">{subText}</p>}
-      {aiNote && <p className="text-xs text-blue-600 mt-2">{aiNote}</p>}
+      {subText && <p className="text-sm text-muted-foreground">{subText}</p>}
+      {aiNote && <p className="text-xs text-luminous-blue mt-2">{aiNote}</p>}
     </div>
   );
 };

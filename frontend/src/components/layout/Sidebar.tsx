@@ -1,5 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../app/store';
 import {
   Home,
   BarChart3,
@@ -8,7 +10,6 @@ import {
   Briefcase,
   MessageSquare,
   DollarSign,
-  TrendingUp,
   FileText,
   Settings,
   HelpCircle,
@@ -18,18 +19,28 @@ import {
 export const Sidebar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const isPortfolioView = useSelector((state: RootState) => state.client.isPortfolioView);
 
-  const menuItems = [
-    { icon: Home, label: '홈', path: '/dashboard' },
-    { icon: MessageSquare, label: '에이전트', path: '/agent' },
-    { icon: BarChart3, label: '분석', path: '/analysis' },
-    { icon: Image, label: '소재', path: '/creatives' },
-    { icon: UserCheck, label: 'HITL', path: '/hitl' },
+  // 포트폴리오 뷰일 때 보여줄 메뉴
+  const portfolioMenuItems = [
     { icon: Briefcase, label: '포트폴리오', path: '/portfolio' },
-    { icon: DollarSign, label: '비용최적화', path: '/cost' },
-    { icon: TrendingUp, label: '성과분석', path: '/performance' },
+    { icon: BarChart3, label: '채널 분석', path: '/analysis' },
+    { icon: UserCheck, label: '사용자 개입', path: '/hitl' },
     { icon: FileText, label: '리포트', path: '/report' },
   ];
+
+  // 개별 클라이언트 선택 시 보여줄 메뉴
+  const clientMenuItems = [
+    { icon: Home, label: '대시보드', path: '/dashboard' },
+    { icon: BarChart3, label: '채널 분석', path: '/analysis' },
+    { icon: Image, label: '소재 분석', path: '/creatives' },
+    { icon: UserCheck, label: '사용자 개입', path: '/hitl' },
+    { icon: MessageSquare, label: '에이전트', path: '/agent' },
+    { icon: DollarSign, label: '비용 최적화', path: '/cost' },
+    { icon: FileText, label: '리포트', path: '/report' },
+  ];
+
+  const menuItems = isPortfolioView ? portfolioMenuItems : clientMenuItems;
 
   const bottomItems = [
     { icon: Settings, label: '설정' },
@@ -48,7 +59,7 @@ export const Sidebar: React.FC = () => {
               onClick={() => navigate(item.path)}
               className={`w-full py-2.5 flex flex-col items-center gap-0.5 transition-colors ${
                 isActive
-                  ? 'text-white bg-gray-800 border-l-2 border-blue-500'
+                  ? 'text-white bg-gray-800 border-l-2 border-accent'
                   : 'text-gray-400 hover:text-white hover:bg-gray-800'
               }`}
               title={item.label}

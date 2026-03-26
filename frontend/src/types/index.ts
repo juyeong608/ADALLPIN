@@ -49,6 +49,7 @@ export interface Creative {
   cvr: number;
   roas: number;
   cpa: number;
+  cpc?: number;  // CPC 추가
   frequency: number;
   days: number;
   status: 'winner' | 'monitoring' | 'replace' | 'normal';
@@ -124,6 +125,108 @@ export interface BudgetSimulation {
     cpa: number;
     cpaDelta: number;
   };
+}
+
+// 진단 항목
+export interface DiagnosisItem {
+  rank: number;
+  cause: string;
+  description: string;
+  contribution: number;
+}
+
+// 예산 재배분
+export interface BudgetReallocation {
+  current: { [key in ChannelType]: number };
+  recommended: { [key in ChannelType]: number };
+  expectedEffect: {
+    roasChange: number;
+    conversionsChange: number;
+    revenueChange: number;
+  };
+}
+
+// 타겟 오디언스
+export interface TargetAudience {
+  name: string;
+  roas: number;
+  status: 'excellent' | 'good' | 'poor';
+  recommendation?: string;
+}
+
+// 무전환 키워드
+export interface NoConversionKeyword {
+  keyword: string;
+  channel: ChannelType;
+  spend: number;
+  clicks: number;
+}
+
+// 동종업계 벤치마크
+export interface IndustryBenchmark {
+  avgRoas: number;
+  ourRoas: number;
+  top10Roas: number;
+  avgCpa: number;
+  ourCpa: number;
+  avgCvr: number;
+  ourCvr: number;
+  channelComparison: {
+    [key in ChannelType]: number; // 업종 평균 대비 %
+  };
+}
+
+// 채널별 상세 데이터 (성과분석용)
+export interface ChannelDetail {
+  channel: ChannelType;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  conversions: number;
+  cvr: number;
+  spend: number;
+  roas: number;
+  cpa: number;
+}
+
+// 클라이언트별 전체 데이터를 담는 타입
+export interface ClientData {
+  id: string;
+  name: string;
+  kpi: KpiSummary;
+  channels: ChannelPerformance[];
+  insights: AiInsight[];
+  creatives: Creative[];
+  hitlItems: HitlItem[];
+  chartData: ChartDataPoint[];
+  funnelData: FunnelData;
+  budgetSimulation: BudgetSimulation;
+  diagnosis: DiagnosisItem[];
+  budgetReallocation: BudgetReallocation;
+  targetAudiences: TargetAudience[];
+  noConversionKeywords: NoConversionKeyword[];
+  industryBenchmark: IndustryBenchmark;
+  channelDetails: ChannelDetail[];
+}
+
+// 차트 데이터 타입
+export interface ChartDataPoint {
+  date: string;
+  roas: number;
+  ctr: number;
+  cpa: number;
+}
+
+// 퍼널 데이터 타입
+export interface FunnelData {
+  totalImpressions: number;
+  stages: {
+    from: string;
+    to: string;
+    dropRate: number;   // 이탈률 0~100
+    remaining: number;  // 해당 단계 잔류 인원
+  }[];
+  overallConversionRate: number;
 }
 
 // Agent Chat types
@@ -207,7 +310,9 @@ export interface CognitiveOutput {
     target: string;
     client: string;
     channel?: string;
+    context?: string;
   };
+  contextDetected?: string[];
   confidence: number;
 }
 

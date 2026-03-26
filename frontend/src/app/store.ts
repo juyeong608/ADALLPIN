@@ -8,6 +8,8 @@ import agentChatReducer from '../features/agentChat/agentChatSlice';
 import authReducer from '../features/auth/authSlice';
 import costReducer from '../features/cost/costSlice';
 import reportReducer from '../features/report/reportSlice';
+import clientReducer from '../features/client/clientSlice';
+import chatPanelReducer from '../features/chatPanel/chatPanelSlice';
 
 export const store = configureStore({
   reducer: {
@@ -20,6 +22,8 @@ export const store = configureStore({
     auth: authReducer,
     cost: costReducer,
     report: reportReducer,
+    client: clientReducer,
+    chatPanel: chatPanelReducer,
   },
 });
 

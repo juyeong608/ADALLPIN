@@ -11,25 +11,25 @@ interface AlertItemProps {
 export const AlertItem: React.FC<AlertItemProps> = ({ type, title, description, onClick }) => {
   const styles = {
     danger: {
-      bg: 'bg-red-50',
-      border: 'border-red-200',
+      bg: 'bg-danger-bg',
+      border: 'border-danger/30',
       icon: AlertCircle,
-      iconColor: 'text-red-600',
-      titleColor: 'text-red-900',
+      iconColor: 'text-danger',
+      titleColor: 'text-danger-dark',
     },
     warning: {
-      bg: 'bg-amber-50',
-      border: 'border-amber-200',
+      bg: 'bg-warning-bg',
+      border: 'border-warning/30',
       icon: AlertTriangle,
-      iconColor: 'text-amber-600',
-      titleColor: 'text-amber-900',
+      iconColor: 'text-warning',
+      titleColor: 'text-warning-dark',
     },
     info: {
-      bg: 'bg-blue-50',
-      border: 'border-blue-200',
+      bg: 'bg-info-bg',
+      border: 'border-info/30',
       icon: Info,
-      iconColor: 'text-blue-600',
-      titleColor: 'text-blue-900',
+      iconColor: 'text-info',
+      titleColor: 'text-info',
     },
   };
 

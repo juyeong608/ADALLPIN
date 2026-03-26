@@ -10,7 +10,6 @@ import { PortfolioView } from './pages/PortfolioView';
 import { AgentChat } from './pages/AgentChat';
 import { CostOptimization } from './pages/CostOptimization';
 import { Report } from './pages/Report';
-import { PerformanceAnalysis } from './pages/PerformanceAnalysis';
 import { Debug } from './Debug';
 import ErrorBoundary from './components/common/ErrorBoundary';
 
@@ -33,7 +32,7 @@ function App() {
               <Route path="agent" element={<AgentChat />} />
               <Route path="cost" element={<CostOptimization />} />
               <Route path="report" element={<Report />} />
-              <Route path="performance" element={<PerformanceAnalysis />} />
+              <Route path="performance" element={<Navigate to="/analysis" />} />
             </Route>
           </Routes>
         </Router>

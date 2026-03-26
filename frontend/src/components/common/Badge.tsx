@@ -10,10 +10,10 @@ interface BadgeProps {
 
 export const Badge: React.FC<BadgeProps> = ({ variant, children, size = 'sm' }) => {
   const variantStyles = {
-    success: 'bg-green-100 text-green-800 border-green-200',
-    warning: 'bg-amber-100 text-amber-800 border-amber-200',
-    danger: 'bg-red-100 text-red-800 border-red-200',
-    info: 'bg-blue-100 text-blue-800 border-blue-200',
+    success: 'bg-success/10 text-success border-success/20',
+    warning: 'bg-warning/10 text-warning border-warning/20',
+    danger: 'bg-danger/10 text-danger border-danger/20',
+    info: 'bg-info/10 text-info border-info/20',
     gray: 'bg-gray-100 text-gray-800 border-gray-200',
   };
 
