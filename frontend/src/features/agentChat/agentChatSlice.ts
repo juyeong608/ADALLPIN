@@ -212,6 +212,11 @@ const agentChatSlice = createSlice({
 
       if (status === 'running') {
         state.currentLayer = layer;
+      } else if (status === 'completed' || status === 'error') {
+        // currentLayer가 현재 layer와 같으면 null로 재설정
+        if (state.currentLayer === layer) {
+          state.currentLayer = null;
+        }
       }
     },
     updateLayerOutput: (state, action: PayloadAction<{ layer: LayerType; output: any }>) => {
