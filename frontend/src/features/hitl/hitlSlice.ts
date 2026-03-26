@@ -1,17 +1,21 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { HitlItem, HitlStatus } from '../../types';
-import { MOCK_HITL_ITEMS } from '../../constants/mock';
+import { getClientHitlItems, getAllHitlItems } from '../../constants/mock';
+import { selectClient } from '../client/clientSlice';
 
 interface HitlState {
   items: HitlItem[];
   selectedId: string | null;
   activeTab: 'all' | 'creative' | 'budget' | 'report' | 'campaign' | 'history';
+  currentClientName: string;
 }
 
+// 초기값은 코스모스 뷰티의 HITL 아이템
 const initialState: HitlState = {
-  items: MOCK_HITL_ITEMS,
-  selectedId: MOCK_HITL_ITEMS[0]?.id || null,
+  items: getClientHitlItems('코스모스 뷰티'),
+  selectedId: getClientHitlItems('코스모스 뷰티')[0]?.id || null,
   activeTab: 'all',
+  currentClientName: '코스모스 뷰티',
 };
 
 const hitlSlice = createSlice({
@@ -51,6 +55,23 @@ const hitlSlice = createSlice({
         item.status = 'rejected'; // snoozed 처리
       }
     },
+  },
+  extraReducers: (builder) => {
+    // 클라이언트 변경 시 해당 클라이언트의 HITL 아이템으로 업데이트
+    builder.addCase(selectClient, (state, action) => {
+      const clientName = action.payload;
+      state.currentClientName = clientName;
+
+      if (clientName === '전체 포트폴리오') {
+        // 포트폴리오 뷰일 때는 모든 클라이언트의 HITL 아이템 표시
+        state.items = getAllHitlItems();
+      } else {
+        // 개별 클라이언트일 때는 해당 클라이언트의 아이템만 표시
+        state.items = getClientHitlItems(clientName);
+      }
+
+      state.selectedId = state.items[0]?.id || null;
+    });
   },
 });
 

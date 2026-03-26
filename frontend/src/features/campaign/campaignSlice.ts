@@ -1,44 +1,19 @@
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { KpiSummary, ChannelPerformance, AiInsight } from '../../types';
-import { MOCK_KPI, MOCK_CHANNELS, MOCK_AI_INSIGHTS, MOCK_CLIENT_LIST } from '../../constants/mock';
+import { createSlice } from '@reduxjs/toolkit';
 
+// 이제 campaign slice는 client slice에서 데이터를 가져오므로 로컬 상태는 필요 없음
 interface CampaignState {
-  selectedClient: string;
-  kpiSummary: KpiSummary;
-  channels: ChannelPerformance[];
-  aiInsights: AiInsight[];
-  clientList: string[];
+  // 추가적인 캠페인 관련 상태만 관리
 }
 
 const initialState: CampaignState = {
-  selectedClient: MOCK_CLIENT_LIST[0],
-  kpiSummary: MOCK_KPI,
-  channels: MOCK_CHANNELS,
-  aiInsights: MOCK_AI_INSIGHTS,
-  clientList: MOCK_CLIENT_LIST,
 };
 
 const campaignSlice = createSlice({
   name: 'campaign',
   initialState,
   reducers: {
-    setSelectedClient: (state, action: PayloadAction<string>) => {
-      state.selectedClient = action.payload;
-    },
-    updateKpiSummary: (state, action: PayloadAction<Partial<KpiSummary>>) => {
-      state.kpiSummary = { ...state.kpiSummary, ...action.payload };
-    },
-    updateChannelStatus: (state, action: PayloadAction<{ channel: string; status: 'safe' | 'warning' | 'danger' }>) => {
-      const channel = state.channels.find(c => c.channel === action.payload.channel);
-      if (channel) {
-        channel.status = action.payload.status;
-      }
-    },
-    addAiInsight: (state, action: PayloadAction<AiInsight>) => {
-      state.aiInsights.unshift(action.payload);
-    },
+    // 필요한 추가 리듀서
   },
 });
 
-export const { setSelectedClient, updateKpiSummary, updateChannelStatus, addAiInsight } = campaignSlice.actions;
 export default campaignSlice.reducer;
