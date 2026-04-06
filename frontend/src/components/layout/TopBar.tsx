@@ -1,11 +1,13 @@
 import React from 'react';
 import { ChevronDown, Bell, Calendar, MessageCircle } from 'lucide-react';
 import { useSelector, useDispatch } from 'react-redux';
-import { RootState } from '../../app/store';
+import { RootState, store } from '../../app/store';
 import { selectClient } from '../../features/client/clientSlice';
 import { selectPendingCount } from '../../features/hitl/hitlSlice';
 import { toggleChatPanel } from '../../features/chatPanel/chatPanelSlice';
+import { selectPortfolio, selectClient as selectNavigationClient } from '../../features/navigation/navigationSlice';
 import { useNavigate } from 'react-router-dom';
+import { DateRangePicker } from '../common';
 
 // NotifList 인라인 컴포넌트
 const NotifList = ({ onClose }: { onClose: () => void }) => {
@@ -118,8 +120,20 @@ export const TopBar: React.FC = () => {
   const { selectedClient, clientList } = useSelector((state: RootState) => state.client);
   const pendingCount = useSelector(selectPendingCount);
   const isChatOpen = useSelector((state: RootState) => state.chatPanel.isOpen);
+  const currentTab = useSelector((state: RootState) => state.navigation.currentTab);
+  const authUser = useSelector((state: RootState) => state.auth.user);
+  const userRole = useSelector((state: RootState) => state.auth.role);
   const [showDropdown, setShowDropdown] = React.useState(false);
   const [showNotif, setShowNotif] = React.useState(false);
+
+  // 날짜 범위 상태 관리
+  const [dateRange, setDateRange] = React.useState({
+    start: new Date(new Date().getFullYear(), new Date().getMonth(), 1), // 이번 달 1일
+    end: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0) // 이번 달 마지막 날
+  });
+
+  // 에이전트 탭이 활성화되어 있는지 확인
+  const isAgentTabActive = currentTab === 'agent';
 
   const today = new Date().toLocaleDateString('ko-KR', {
     year: 'numeric',
@@ -146,9 +160,6 @@ export const TopBar: React.FC = () => {
           >
             {selectedClient === '전체 포트폴리오' && <span className="text-lg mr-1">📊</span>}
             <span className="font-medium">{selectedClient}</span>
-            {selectedClient !== '전체 포트폴리오' && (
-              <span className="text-sm text-gray-500">2024.03.01 - 03.31</span>
-            )}
             <ChevronDown className="w-4 h-4" />
           </button>
 
@@ -157,6 +168,7 @@ export const TopBar: React.FC = () => {
               <button
                 onClick={() => {
                   dispatch(selectClient('전체 포트폴리오'));
+                  dispatch(selectPortfolio());
                   navigate('/portfolio');
                   setShowDropdown(false);
                 }}
@@ -173,8 +185,22 @@ export const TopBar: React.FC = () => {
                   key={client}
                   onClick={() => {
                     dispatch(selectClient(client));
+                    dispatch(selectNavigationClient({ id: client, name: client }));
                     setShowDropdown(false);
-                    // 현재 페이지 유지 - navigate 제거
+
+                    // navigation 상태 갱신 후 적절한 경로로 이동
+                    setTimeout(() => {
+                      const navigation = store.getState().navigation;
+                      const currentTab = navigation.currentTab;
+                      const availableTab = navigation.availableTabs.find(tab => tab.id === currentTab);
+
+                      if (availableTab) {
+                        navigate(availableTab.path);
+                      } else {
+                        // 현재 탭이 새 컨텍스트에 없으면 대시보드로
+                        navigate('/dashboard');
+                      }
+                    }, 0);
                   }}
                   className={`w-full text-left px-4 py-2 hover:bg-gray-50 ${
                     client === selectedClient ? 'bg-info-bg text-accent' : ''
@@ -186,6 +212,19 @@ export const TopBar: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* 날짜 피커 - 전체 포트폴리오가 아닐 때만 표시 */}
+        {selectedClient !== '전체 포트폴리오' && (
+          <DateRangePicker
+            startDate={dateRange.start}
+            endDate={dateRange.end}
+            onDateChange={(start, end) => {
+              setDateRange({ start, end });
+              // TODO: 실제 데이터 필터링 로직 추가
+              console.log('Date range changed:', start, end);
+            }}
+          />
+        )}
       </div>
 
       <div className="flex items-center gap-4">
@@ -193,23 +232,46 @@ export const TopBar: React.FC = () => {
           <Calendar className="w-4 h-4" />
           {today}
         </div>
-        <span className="text-sm text-gray-600">담당: 강지수</span>
-        <span className="px-3 py-1 bg-luminous-blue/10 text-luminous-blue text-sm font-medium rounded-full">
-          AE
-        </span>
+
+        {/* 사용자 정보 표시 */}
+        <div className="flex items-center gap-2">
+          <span className="px-3 py-1 bg-blue-500 text-white text-sm font-medium rounded-full">
+            {authUser?.name || '강지수'}
+          </span>
+          <span className={`px-3 py-1 text-xs font-medium rounded-full ${
+            userRole === 'director' || userRole === 'ceo'
+              ? 'bg-purple-500 text-white'
+              : userRole === 'performance'
+              ? 'bg-green-500 text-white'
+              : 'bg-gray-500 text-white'
+          }`}>
+            {userRole === 'director' ? 'Director' :
+             userRole === 'ceo' ? 'CEO' :
+             userRole === 'performance' ? 'Performance' : 'AE'}
+          </span>
+        </div>
 
         {/* Chat Icon Button */}
         <button
-          onClick={() => dispatch(toggleChatPanel())}
+          onClick={() => {
+            if (!isAgentTabActive) {
+              dispatch(toggleChatPanel());
+            }
+          }}
           className={`relative p-2 rounded-lg transition-colors ${
-            isChatOpen
+            isAgentTabActive
+              ? 'opacity-50 cursor-not-allowed bg-gray-50'
+              : isChatOpen
               ? 'bg-info-bg text-accent hover:bg-info-bg'
               : 'hover:bg-gray-100 text-gray-600'
           }`}
-          title="AI Assistant"
+          title={isAgentTabActive ? "에이전트 탭에서는 사용할 수 없습니다" : "AI Assistant"}
+          disabled={isAgentTabActive}
         >
           <MessageCircle className="w-5 h-5" />
-          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-success rounded-full animate-pulse" />
+          {!isAgentTabActive && (
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-success rounded-full animate-pulse" />
+          )}
         </button>
 
         <div className="relative">

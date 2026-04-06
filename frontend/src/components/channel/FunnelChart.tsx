@@ -1,25 +1,29 @@
 import React from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../app/store';
+import { FunnelStageData } from '../../types';
 
 interface FunnelChartProps {
+  selectedChannel?: 'all' | 'naver' | 'meta' | 'google' | 'kakao';
 }
 
-const FunnelChart: React.FC<FunnelChartProps> = () => {
+const FunnelChart: React.FC<FunnelChartProps> = ({ selectedChannel = 'all' }) => {
   const clientData = useSelector((state: RootState) => state.client.currentClientData);
 
-  // 클라이언트 데이터가 있으면 사용, 없으면 기본 데이터
-  const funnelData = clientData?.funnelData || {
+  // 기본 퍼널 데이터
+  const defaultFunnelData: FunnelStageData = {
     totalImpressions: 524000,
     stages: [
       { from: '노출', to: '클릭', dropRate: 96.8, remaining: 16768 },
       { from: '클릭', to: '랜딩', dropRate: 20.0, remaining: 13414 },
       { from: '랜딩', to: '장바구니', dropRate: 80.0, remaining: 2683 },
-      { from: '장바구니', to: '구매', dropRate: 90.8, remaining: 247 },
-      { from: '구매', to: '재구매', dropRate: 78.0, remaining: 54 }
+      { from: '장바구니', to: '구매', dropRate: 90.8, remaining: 247 }
     ],
     overallConversionRate: 0.047
   };
+
+  // 선택된 채널에 따라 퍼널 데이터 가져오기
+  const funnelData = clientData?.funnelData?.[selectedChannel] || defaultFunnelData;
 
   // 이탈률에 따른 색상 및 상태 결정
   const getStageStyle = (dropRate: number) => {
@@ -47,9 +51,25 @@ const FunnelChart: React.FC<FunnelChartProps> = () => {
   // 병목 구간 찾기
   const bottleneckStages = funnelData?.stages?.filter(s => s.dropRate > 80) || [];
 
+  // 채널 라벨
+  const channelLabels = {
+    all: '전체 통합',
+    naver: '네이버',
+    meta: '메타',
+    google: '구글',
+    kakao: '카카오'
+  };
+
   return (
     <div className="bg-white rounded-lg p-6">
-      <h3 className="text-lg font-semibold mb-6">전환 퍼널</h3>
+      <div className="flex items-center justify-between mb-6">
+        <h3 className="text-lg font-semibold">전환 퍼널</h3>
+        {selectedChannel !== 'all' && (
+          <span className="px-3 py-1 bg-accent/10 text-accent text-sm font-medium rounded-full">
+            {channelLabels[selectedChannel]} 채널
+          </span>
+        )}
+      </div>
 
       {/* 총 노출 수 요약 영역 */}
       <div className="bg-gray-50 rounded-lg p-4 mb-6 flex items-center justify-between">
@@ -98,14 +118,6 @@ const FunnelChart: React.FC<FunnelChartProps> = () => {
                 {/* 리텐션 정보 추가 */}
                 {stage.to === '클릭' && (
                   <div className="text-xs text-gray-500 mt-1">방문 리텐션 41%</div>
-                )}
-                {stage.to === '재구매' && (
-                  <div className="text-xs text-accent mt-1 flex items-center justify-end gap-1">
-                    구매 리텐션 22%
-                    <span className="inline-block px-1.5 py-0.5 bg-info-bg text-accent rounded text-xs">
-                      LTV 직결
-                    </span>
-                  </div>
                 )}
               </div>
             </div>

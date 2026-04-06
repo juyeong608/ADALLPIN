@@ -1,7 +1,8 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../../app/store';
+import { setCurrentTab } from '../../features/navigation/navigationSlice';
 import {
   Home,
   BarChart3,
@@ -14,33 +15,34 @@ import {
   Settings,
   HelpCircle,
   LogOut,
+  TrendingUp,
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const isPortfolioView = useSelector((state: RootState) => state.client.isPortfolioView);
+  const dispatch = useDispatch();
+  const { availableTabs } = useSelector((state: RootState) => state.navigation);
 
-  // 포트폴리오 뷰일 때 보여줄 메뉴
-  const portfolioMenuItems = [
-    { icon: Briefcase, label: '포트폴리오', path: '/portfolio' },
-    { icon: BarChart3, label: '채널 분석', path: '/analysis' },
-    { icon: UserCheck, label: '사용자 개입', path: '/hitl' },
-    { icon: FileText, label: '리포트', path: '/report' },
-  ];
+  // 아이콘 매핑
+  const iconMap = {
+    portfolio: Briefcase,
+    dashboard: Home,
+    analysis: BarChart3,
+    trend: TrendingUp,
+    creatives: Image,
+    hitl: UserCheck,
+    agent: MessageSquare,
+    cost: DollarSign,
+    report: FileText,
+  };
 
-  // 개별 클라이언트 선택 시 보여줄 메뉴
-  const clientMenuItems = [
-    { icon: Home, label: '대시보드', path: '/dashboard' },
-    { icon: BarChart3, label: '채널 분석', path: '/analysis' },
-    { icon: Image, label: '소재 분석', path: '/creatives' },
-    { icon: UserCheck, label: '사용자 개입', path: '/hitl' },
-    { icon: MessageSquare, label: '에이전트', path: '/agent' },
-    { icon: DollarSign, label: '비용 최적화', path: '/cost' },
-    { icon: FileText, label: '리포트', path: '/report' },
-  ];
-
-  const menuItems = isPortfolioView ? portfolioMenuItems : clientMenuItems;
+  const menuItems = availableTabs.map(tab => ({
+    icon: iconMap[tab.id as keyof typeof iconMap] || Home,
+    label: tab.label,
+    path: tab.path,
+    id: tab.id,
+  }));
 
   const bottomItems = [
     { icon: Settings, label: '설정' },
@@ -56,7 +58,10 @@ export const Sidebar: React.FC = () => {
           return (
             <button
               key={index}
-              onClick={() => navigate(item.path)}
+              onClick={() => {
+                navigate(item.path);
+                dispatch(setCurrentTab(item.id));
+              }}
               className={`w-full py-2.5 flex flex-col items-center gap-0.5 transition-colors ${
                 isActive
                   ? 'text-white bg-gray-800 border-l-2 border-accent'
@@ -77,6 +82,12 @@ export const Sidebar: React.FC = () => {
             key={index}
             className="w-full py-3 flex justify-center text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
             title={item.label}
+            onClick={() => {
+              if (item.label === '설정') {
+                navigate('/settings');
+              }
+              // 다른 버튼들의 동작은 추후 구현
+            }}
           >
             <item.icon className="w-5 h-5" />
           </button>

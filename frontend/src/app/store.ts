@@ -10,6 +10,9 @@ import costReducer from '../features/cost/costSlice';
 import reportReducer from '../features/report/reportSlice';
 import clientReducer from '../features/client/clientSlice';
 import chatPanelReducer from '../features/chatPanel/chatPanelSlice';
+import navigationReducer from '../features/navigation/navigationSlice';
+import settingsReducer from '../features/settings/settingsSlice';
+import trendReducer from '../features/trend/trendSlice';
 
 export const store = configureStore({
   reducer: {
@@ -24,6 +27,9 @@ export const store = configureStore({
     report: reportReducer,
     client: clientReducer,
     chatPanel: chatPanelReducer,
+    navigation: navigationReducer,
+    settings: settingsReducer,
+    trend: trendReducer,
   },
 });
 

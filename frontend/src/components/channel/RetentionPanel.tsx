@@ -5,9 +5,10 @@ import { TrendingUp, Users } from 'lucide-react';
 
 interface RetentionPanelProps {
   channels: ChannelPerformance[];
+  selectedChannel?: string;
 }
 
-export const RetentionPanel: React.FC<RetentionPanelProps> = ({ channels }) => {
+export const RetentionPanel: React.FC<RetentionPanelProps> = ({ channels, selectedChannel }) => {
   // channels가 undefined인 경우 빈 배열로 처리
   const safeChannels = channels || [];
 
@@ -66,26 +67,41 @@ export const RetentionPanel: React.FC<RetentionPanelProps> = ({ channels }) => {
       <div className="space-y-4">
         <h4 className="text-sm font-semibold text-gray-700">채널별 재방문율</h4>
 
-        {channelsWithRetention.map(channel => (
-          <div key={channel.channel} className="space-y-2 pb-3 border-b border-gray-100 last:border-0">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-sm">{channelNames[channel.channel]}</span>
+        {channelsWithRetention.map(channel => {
+          const isSelected = selectedChannel === channel.channel || selectedChannel === 'all';
+          const isHighlighted = selectedChannel === channel.channel;
+
+          return (
+            <div
+              key={channel.channel}
+              className={`space-y-2 pb-3 border-b border-gray-100 last:border-0 ${
+                isHighlighted ? 'bg-accent/5 -mx-2 px-2 py-2 rounded' : ''
+              } ${!isSelected && selectedChannel !== 'all' ? 'opacity-50' : ''}`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className={`font-medium text-sm ${isHighlighted ? 'text-accent' : ''}`}>
+                    {channelNames[channel.channel]}
+                  </span>
+                  {isHighlighted && (
+                    <span className="text-xs px-2 py-0.5 bg-accent/10 text-accent rounded">선택됨</span>
+                  )}
+                </div>
+                <span className={`font-semibold text-sm ${
+                  channel.visitRetention >= 40 ? 'text-success-dark' :
+                  channel.visitRetention >= 25 ? 'text-warning-dark' : 'text-danger-dark'
+                }`}>
+                  {channel.visitRetention}%
+                </span>
               </div>
-              <span className={`font-semibold text-sm ${
-                channel.visitRetention >= 40 ? 'text-success-dark' :
-                channel.visitRetention >= 25 ? 'text-warning-dark' : 'text-danger-dark'
-              }`}>
-                {channel.visitRetention}%
-              </span>
+              <ProgressBar
+                value={channel.visitRetention}
+                color={getRetentionColor(channel.visitRetention)}
+                height="sm"
+              />
             </div>
-            <ProgressBar
-              value={channel.visitRetention}
-              color={getRetentionColor(channel.visitRetention)}
-              height="sm"
-            />
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* AI 인사이트 */}
