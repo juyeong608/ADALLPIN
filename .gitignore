@@ -147,6 +147,7 @@ yarn-error.log
 
 # Claude Code
 .claude/
+.omc/
 
 # model absa_model
 results/
