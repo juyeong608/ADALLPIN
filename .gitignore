@@ -148,6 +148,8 @@ yarn-error.log
 # Claude Code
 .claude/
 .omc/
+CLAUDE.md
+docs/TECH_DEBT.md
 
 # model absa_model
 results/
