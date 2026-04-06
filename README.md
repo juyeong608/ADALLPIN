@@ -56,36 +56,29 @@ dream_agent/
 └── states/                    # 상태 정의 (AgentState, TodoItem)
 ```
 
-## 5-Layer 아키텍처
+## 4-Layer 아키텍처
+
+> ML Execution과 Biz Execution은 통합된 **Execution Layer**로 운영됩니다.
+> 상세 스펙 → `docs/specs/DATA_MODELS.md §2.3 Layer Enum`
 
 ```
 [User Input]
      │
      ▼
-┌─────────────────────────────────────────────────────┐
-│  Layer 1: Cognitive    →   Layer 2: Planning        │
-│  (의도 파악)                (계획 수립, Todo 생성)    │
-└─────────────────────────────────────────────────────┘
-                    │
-                    ▼ Todo (실행 레이어용)
-              ┌──────────┐
-              │  Router  │ ◄─────────────────┐
-              └────┬─────┘                   │
-                   │                         │
-     ┌─────────────┴─────────────┐          │
-     ▼                           ▼          │
-┌──────────┐              ┌──────────┐      │
-│ Layer 3  │              │ Layer 4  │      │
-│ ML Exec  │              │ Biz Exec │      │
-│          │              │          │      │
-│ Todo 소비 │              │ Todo 소비 │ ─────┘
-└──────────┘              └──────────┘
-                   │
-                   ▼
-            ┌──────────┐
-            │ Layer 5  │
-            │ Response │
-            └──────────┘
+┌──────────────┐  CognitiveOutput   ┌──────────────┐
+│   Layer 1    │ ─────────────────► │   Layer 2    │
+│  Cognitive   │  Intent + Entities │   Planning   │
+│  (의도 파악)  │                    │ (계획 + Todo) │
+└──────────────┘                    └──────────────┘
+                                           │
+                                           │ PlanningOutput
+                                           │ Plan + TodoItems
+                                           ▼
+┌──────────────┐  ExecutionOutput   ┌──────────────┐
+│   Layer 4    │ ◄───────────────── │   Layer 3    │
+│   Response   │  ExecutionResults  │  Execution   │
+│  (응답 생성)  │                    │ (Todo 실행)   │
+└──────────────┘                    └──────────────┘
 ```
 
 ## 기술 스택

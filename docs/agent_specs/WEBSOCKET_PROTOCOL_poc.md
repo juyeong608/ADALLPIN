@@ -1,0 +1,1254 @@
+# WebSocket Protocol Specification — ADALLPIN POC
+
+**Version**: 1.0 | **Date**: 2026-04-06 | **Status**: Active — POC
+
+> **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
+> 기준 문서: [WEBSOCKET_PROTOCOL.md](WEBSOCKET_PROTOCOL.md) (v3.2)
+
+---
+
+## 목차
+
+1. [Overview — 멀티플렉싱 아키텍처](#1-overview--멀티플렉싱-아키텍처)
+2. [채널 1: 스트리밍 채널 (`ws/stream`)](#2-채널-1-스트리밍-채널-wsstream)
+3. [채널 2: HITL 제어 채널 (`ws/hitl`)](#3-채널-2-hitl-제어-채널-wshitl)
+4. [공통 메시지 포맷](#4-공통-메시지-포맷)
+5. [스트리밍 채널 이벤트 상세](#5-스트리밍-채널-이벤트-상세)
+6. [HITL 채널 이벤트 상세](#6-hitl-채널-이벤트-상세)
+7. [연결 관리 및 재연결](#7-연결-관리-및-재연결)
+8. [시나리오](#8-시나리오)
+9. [백엔드 구현](#9-백엔드-구현)
+10. [프론트엔드 통합](#10-프론트엔드-통합)
+11. [보안](#11-보안)
+
+---
+
+## 1. Overview — 멀티플렉싱 아키텍처
+
+### 1.1 기존 vs POC 구조
+
+```
+기존 (v3.2): 세션당 2개 WebSocket
+  ws/stream/{session_id}  ← 채팅 N개 = WebSocket 2N개
+  ws/hitl/{session_id}    ← 브라우저 한도(6) 초과 위험
+
+POC: AE당 2개 고정 (멀티플렉싱)
+  ws/stream?user_id={uuid}  ← AE당 1개, 모든 세션 이벤트 수신
+  ws/hitl?user_id={uuid}    ← AE당 1개, 모든 세션 HITL 수신
+  → 채팅 100개여도 WebSocket 2개
+```
+
+### 1.2 멀티플렉싱 원리
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Frontend (AE)                            │
+│                                                                 │
+│  ┌────────────┐ ┌────────────┐ ┌────────────┐                  │
+│  │  채팅방 A   │ │  채팅방 B   │ │  채팅방 C   │                  │
+│  │ session_001│ │ session_002│ │ session_003│                  │
+│  └─────┬──────┘ └─────┬──────┘ └─────┬──────┘                  │
+│        └──────────────┼──────────────┘                          │
+│                       │                                         │
+│         ┌─────────────▼──────────────┐                          │
+│         │   메시지 라우터 (FE)        │                          │
+│         │   msg.session_id로 분배     │                          │
+│         └─────────────┬──────────────┘                          │
+│                       │                                         │
+│     ws/stream (1개)   │   ws/hitl (1개)                         │
+└───────────────────────┼─────────────────────────────────────────┘
+                        │
+┌───────────────────────┼─────────────────────────────────────────┐
+│                       │              Backend                     │
+│         ┌─────────────▼──────────────┐                          │
+│         │   ConnectionManager         │                          │
+│         │   user_connections:         │                          │
+│         │     Dict[user_id, WS]      │                          │
+│         └─────────────┬──────────────┘                          │
+│                       │                                         │
+│    ┌──────────────────┼──────────────────┐                      │
+│    │                  │                  │                      │
+│    ▼                  ▼                  ▼                      │
+│  LangGraph          LangGraph          LangGraph               │
+│  session_001        session_002        session_003              │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 1.3 엔드포인트
+
+| 채널 | 엔드포인트 | 방향 |
+|------|-----------|------|
+| 스트리밍 | `ws://host/ws/stream?user_id={uuid}` | Server → Client (주) |
+| HITL | `ws://host/ws/hitl?user_id={uuid}` | 양방향 |
+
+> URL에 `session_id` 없음 — 메시지 내부 `session_id`로 라우팅.
+
+---
+
+## 2. 채널 1: 스트리밍 채널 (`ws/stream`)
+
+### 2.1 연결
+
+```
+ws://host/ws/stream?user_id=550e8400-e29b-41d4-a716-446655440000
+```
+
+연결 후 auth 메시지 전송 (§11 참조).
+
+### 2.2 Heartbeat
+
+```json
+// Server → Client (30초 간격)
+{ "type": "ping", "timestamp": "2026-04-06T10:00:30Z" }
+
+// Client → Server
+{ "type": "pong", "timestamp": "2026-04-06T10:00:30Z" }
+```
+
+> 멀티플렉싱이므로 session_id 불필요 — 연결 자체가 AE 단위.
+
+### 2.3 제어 명령 (Client → Server)
+
+```json
+// 취소 (특정 세션의 실행)
+{ "type": "control_cancel", "session_id": "session_001", "data": { "reason": "사용자 취소" } }
+
+// Todo 건너뜀
+{ "type": "control_skip", "session_id": "session_001", "data": { "todo_id": "todo_003", "reason": "불필요" } }
+```
+
+> POC 제외: `control_pause`, `control_resume`, `control_retry`
+
+**제어 명령 서버 사이드 검증:**
+
+| 명령 | 허용 조건 | 에러 |
+|------|-----------|------|
+| `control_cancel` | 세션 status ∈ {created, running} | `SESSION_INVALID_STATE` |
+| `control_skip` | todo.status ∈ {pending, blocked, needs_approval} | `EXECUTION_INVALID_STATE` |
+
+---
+
+## 3. 채널 2: HITL 제어 채널 (`ws/hitl`)
+
+### 3.1 연결
+
+```
+ws://host/ws/hitl?user_id=550e8400-e29b-41d4-a716-446655440000
+```
+
+### 3.2 HITL 멀티세션 큐잉
+
+```
+AE가 채팅 3개를 동시에 실행 중일 때,
+여러 세션에서 HITL 요청이 동시에 발생할 수 있다.
+
+서버는 priority 순으로 큐잉하여 하나씩 FE에 전달:
+  1. urgent (0) → 즉시 전달
+  2. high (1)
+  3. medium (2)
+  4. low (3)
+
+같은 priority면 requested_at 순 (먼저 요청된 것 우선).
+FE는 현재 표시 중인 HITL이 있으면 다음 요청을 큐에 보관.
+```
+
+---
+
+## 4. 공통 메시지 포맷
+
+```typescript
+interface BaseMessage {
+  type:        string;       // 이벤트 타입
+  session_id:  string;       // ★ 어떤 채팅방의 이벤트인지 (멀티플렉싱 핵심)
+  message_id?: string;       // 스트리밍 채널만 — 재연결 resume에 활용
+  timestamp:   string;       // ISO 8601
+  data?:       any;
+}
+```
+
+> 모든 메시지에 `session_id` 필수 — FE 메시지 라우터가 이 값으로 해당 채팅방에 분배.
+
+---
+
+## 5. 스트리밍 채널 이벤트 상세
+
+### 5.1 Pipeline 이벤트
+
+#### workflow_started
+
+```json
+{
+  "type": "workflow_started",
+  "session_id": "session_001",
+  "message_id": "sess001_1",
+  "timestamp": "2026-04-06T10:00:00Z",
+  "data": {
+    "user_input": "네이버 트렌드 분석해줘",
+    "client_id": "550e8400-e29b-41d4-a716-446655440000"
+  }
+}
+```
+
+#### layer_start / layer_complete
+
+```json
+{
+  "type": "layer_start",
+  "session_id": "session_001",
+  "message_id": "sess001_2",
+  "timestamp": "2026-04-06T10:00:01Z",
+  "data": {
+    "layer": "cognitive",
+    "description": "의도 분석 시작"
+  }
+}
+```
+
+```json
+{
+  "type": "layer_complete",
+  "session_id": "session_001",
+  "message_id": "sess001_3",
+  "timestamp": "2026-04-06T10:00:02Z",
+  "data": {
+    "layer": "cognitive",
+    "result": { "agent": "data_analysis_agent", "confidence": 0.92 },
+    "duration_ms": 1200,
+    "next_layer": "planning"
+  }
+}
+```
+
+#### plan_generated / plan_approved
+
+```json
+{
+  "type": "plan_generated",
+  "session_id": "session_001",
+  "message_id": "sess001_4",
+  "timestamp": "2026-04-06T10:00:03Z",
+  "data": {
+    "plan_id": "plan_uuid_001",
+    "version": 1,
+    "status": "pending_approval",
+    "strategy": "sequential",
+    "todos": [
+      { "id": "todo_001", "task": "네이버 데이터 수집", "tool": "naver_collector", "status": "pending", "priority": 1, "depends_on": [] },
+      { "id": "todo_002", "task": "텍스트 전처리", "tool": "text_preprocessor", "status": "pending", "priority": 2, "depends_on": ["todo_001"] },
+      { "id": "todo_003", "task": "키워드 추출", "tool": "keyword_extractor", "status": "pending", "priority": 3, "depends_on": ["todo_002"] },
+      { "id": "todo_004", "task": "트렌드 분석", "tool": "trend_detector", "status": "pending", "priority": 4, "depends_on": ["todo_003"] },
+      { "id": "todo_005", "task": "인사이트 도출", "tool": "insight_extractor", "status": "pending", "priority": 5, "depends_on": ["todo_004"] }
+    ],
+    "dependency_graph": {
+      "todo_001": [], "todo_002": ["todo_001"], "todo_003": ["todo_002"],
+      "todo_004": ["todo_003"], "todo_005": ["todo_004"]
+    },
+    "estimated_duration_sec": 120
+  }
+}
+```
+
+#### plan_approved
+
+```json
+{
+  "type": "plan_approved",
+  "session_id": "session_001",
+  "message_id": "sess001_5",
+  "timestamp": "2026-04-06T10:00:05Z",
+  "data": {
+    "plan_id": "plan_uuid_001",
+    "approved_by": "user"
+  }
+}
+```
+
+### 5.2 Execution 이벤트
+
+#### todo_started / todo_completed / todo_failed
+
+```json
+{
+  "type": "todo_started",
+  "session_id": "session_001",
+  "message_id": "sess001_6",
+  "timestamp": "2026-04-06T10:00:10Z",
+  "data": {
+    "todo_id": "todo_001",
+    "task": "네이버 데이터 수집",
+    "tool": "naver_collector",
+    "status": "in_progress",
+    "estimated_duration_sec": 30
+  }
+}
+```
+
+```json
+{
+  "type": "todo_completed",
+  "session_id": "session_001",
+  "message_id": "sess001_7",
+  "timestamp": "2026-04-06T10:00:40Z",
+  "data": {
+    "todo_id": "todo_001",
+    "task": "네이버 데이터 수집",
+    "status": "completed",
+    "result_summary": { "collected_count": 142, "period": "30d" },
+    "duration_ms": 30000,
+    "next_todos": ["todo_002"]
+  }
+}
+```
+
+```json
+{
+  "type": "todo_failed",
+  "session_id": "session_001",
+  "message_id": "sess001_err",
+  "timestamp": "2026-04-06T10:00:45Z",
+  "data": {
+    "todo_id": "todo_001",
+    "task": "네이버 데이터 수집",
+    "status": "failed",
+    "error": {
+      "code": "TOOL_TIMEOUT",
+      "message": "네이버 API 응답 시간 초과"
+    }
+  }
+}
+```
+
+> POC: `retry_count`/`max_retries` 없음 — failed는 즉시 final.
+
+### 5.3 Step Preview 이벤트 ★ POC 신규
+
+```json
+{
+  "type": "step_preview",
+  "session_id": "session_001",
+  "message_id": "sess001_8",
+  "timestamp": "2026-04-06T10:00:41Z",
+  "data": {
+    "todo_id": "todo_001",
+    "tool": "naver_collector",
+    "group": "수집",
+    "step_index": 0,
+    "total_steps": 5,
+    "preview_type": "data_sample",
+    "title": "네이버 데이터 수집 완료",
+    "summary": "142건 수집, 최근 30일",
+    "data": {
+      "count": 142,
+      "sample": [
+        { "title": "여름 쿨링 제품 트렌드", "url": "https://...", "date": "2026-04-05" },
+        { "title": "반려동물 쿨링매트 인기", "url": "https://...", "date": "2026-04-04" },
+        { "title": "쿨링펫 신제품 출시 반응", "url": "https://...", "date": "2026-04-03" }
+      ],
+      "period": "30d"
+    }
+  }
+}
+```
+
+> `step_preview`는 `todo_completed` 직후에 전송된다.
+> FE는 이 이벤트를 받으면 해당 채팅방에 미리보기 카드를 렌더링한다.
+
+**Tool별 step_preview 예시:**
+
+```json
+// keyword_extractor 완료 후
+{
+  "type": "step_preview",
+  "session_id": "session_001",
+  "data": {
+    "tool": "keyword_extractor",
+    "group": "ML",
+    "step_index": 2,
+    "total_steps": 5,
+    "preview_type": "text",
+    "title": "키워드 추출 완료",
+    "summary": "상위 키워드 10개 추출",
+    "data": {
+      "keywords": ["쿨링매트", "반려동물", "여름", "CPC", "전환율",
+                    "네이버쇼핑", "쿨링젤", "펫케어", "할인", "신제품"],
+      "count": 10
+    }
+  }
+}
+```
+
+```json
+// ad_image_generator 완료 후
+{
+  "type": "step_preview",
+  "session_id": "session_002",
+  "data": {
+    "tool": "ad_image_generator",
+    "group": "이미지",
+    "step_index": 1,
+    "total_steps": 2,
+    "preview_type": "image",
+    "title": "광고 이미지 생성 완료",
+    "summary": "2장 생성",
+    "data": {
+      "images": [
+        { "url": "/api/v1/files/session_002/img_001.png", "width": 1080, "height": 1080 },
+        { "url": "/api/v1/files/session_002/img_002.png", "width": 1200, "height": 628 }
+      ],
+      "count": 2
+    }
+  }
+}
+```
+
+### 5.4 LLM Token 스트리밍
+
+```json
+{
+  "type": "token_stream",
+  "session_id": "session_001",
+  "message_id": "sess001_20",
+  "timestamp": "2026-04-06T10:01:30Z",
+  "data": {
+    "token": "네이버",
+    "accumulated_text": "네이버",
+    "layer": "response"
+  }
+}
+```
+
+### 5.5 완료/실패
+
+#### complete
+
+```json
+{
+  "type": "complete",
+  "session_id": "session_001",
+  "message_id": "sess001_final",
+  "timestamp": "2026-04-06T10:02:00Z",
+  "data": {
+    "status": "success",
+    "response": {
+      "format": "mixed",
+      "text": "네이버 트렌드 분석 결과입니다...",
+      "summary": "쿨링매트 키워드 급상승, 전월 대비 142% 증가",
+      "attachments": [],
+      "step_previews": ["preview_001", "preview_002", "preview_003", "preview_004", "preview_005"]
+    },
+    "statistics": {
+      "total_todos": 5,
+      "completed": 5,
+      "failed": 0,
+      "execution_time_ms": 120000
+    }
+  }
+}
+```
+
+> `step_previews`에 미리보기 ID 목록 포함 — FE가 스크롤 시 참조 가능.
+
+#### failed
+
+```json
+{
+  "type": "failed",
+  "session_id": "session_001",
+  "message_id": "sess001_fail",
+  "timestamp": "2026-04-06T10:01:00Z",
+  "data": {
+    "status": "failed",
+    "error": {
+      "code": "TOOL_TIMEOUT",
+      "message": "naver_collector 실행 시간 초과"
+    },
+    "partial_results": null
+  }
+}
+```
+
+### 5.6 Error (비치명적)
+
+```json
+{
+  "type": "error",
+  "session_id": "session_001",
+  "message_id": "sess001_warn",
+  "timestamp": "2026-04-06T10:00:50Z",
+  "data": {
+    "code": "LLM_SERVICE_ERROR",
+    "message": "LLM 응답 지연 — 재시도 없이 진행"
+  }
+}
+```
+
+### 5.7 Session Deleted ★ POC
+
+```json
+{
+  "type": "session_deleted",
+  "session_id": "session_001",
+  "message_id": "sess001_del",
+  "timestamp": "2026-04-06T10:05:00Z",
+  "data": {
+    "reason": "user_deleted"
+  }
+}
+```
+
+> 채팅방이 삭제되면 실행 중인 작업을 자동 취소하고 이 이벤트를 전송한다.
+> FE는 해당 session_id의 Redux store를 정리하고 채팅방 목록에서 제거한다.
+
+### 5.8 Control ACK
+
+```json
+{
+  "type": "control_ack",
+  "session_id": "session_001",
+  "message_id": "sess001_ack",
+  "timestamp": "2026-04-06T10:00:05Z",
+  "data": {
+    "command": "control_skip",
+    "success": true,
+    "todo_id": "todo_003",
+    "error": null
+  }
+}
+```
+
+### 5.9 메모리 압축 완료 이벤트 ★ POC 신규
+
+```json
+{
+  "type": "memory_compressed",
+  "session_id": "session_001",
+  "message_id": "sess001_mem",
+  "timestamp": "2026-04-06T10:02:05Z",
+  "data": {
+    "long_term_memory_id": "ltm_uuid_001",
+    "summary": "쿨링펫 네이버 트렌드 분석 — 쿨링매트 키워드 급상승, 전월 대비 142% 증가",
+    "key_insights": [
+      "쿨링매트 키워드가 전월 대비 142% 급상승",
+      "주요 채널: 네이버 블로그, 네이버 쇼핑",
+      "경쟁 키워드: 쿨링젤, 펫케어"
+    ]
+  }
+}
+```
+
+> 세션 완료 후 장기 기억 압축이 끝나면 전송. FE에서 "기억 저장됨" 토스트 표시.
+
+---
+
+## 6. HITL 채널 이벤트 상세
+
+### 6.1 Server → Client: HITL 요청
+
+#### hitl_plan_review
+
+```json
+{
+  "type": "hitl_plan_review",
+  "session_id": "session_001",
+  "timestamp": "2026-04-06T10:00:04Z",
+  "data": {
+    "request_id": "hitl_uuid_001",
+    "type": "plan_review",
+    "title": "실행 계획을 검토해주세요.",
+    "description": "네이버 트렌드 분석을 위한 5단계 실행 계획입니다.",
+    "priority": "medium",
+    "plan": {
+      "plan_id": "plan_uuid_001",
+      "todos": [
+        { "id": "todo_001", "task": "네이버 데이터 수집", "tool": "naver_collector" },
+        { "id": "todo_002", "task": "텍스트 전처리", "tool": "text_preprocessor" },
+        { "id": "todo_003", "task": "키워드 추출", "tool": "keyword_extractor" },
+        { "id": "todo_004", "task": "트렌드 분석", "tool": "trend_detector" },
+        { "id": "todo_005", "task": "인사이트 도출", "tool": "insight_extractor" }
+      ],
+      "estimated_duration_sec": 120
+    },
+    "options": ["approve", "modify", "reject"],
+    "wait_minutes": 5
+  }
+}
+```
+
+#### hitl_approval_request
+
+```json
+{
+  "type": "hitl_approval_request",
+  "session_id": "session_002",
+  "timestamp": "2026-04-06T10:00:10Z",
+  "data": {
+    "request_id": "hitl_uuid_002",
+    "type": "approval",
+    "title": "이미지 생성 승인",
+    "description": "광고 이미지 2장을 생성합니다.",
+    "priority": "low",
+    "todo": {
+      "id": "todo_010",
+      "task": "광고 이미지 생성",
+      "tool": "ad_image_generator"
+    },
+    "options": ["approve", "skip", "reject"],
+    "wait_minutes": 5
+  }
+}
+```
+
+#### hitl_clarification_request
+
+```json
+{
+  "type": "hitl_clarification_request",
+  "session_id": "session_003",
+  "timestamp": "2026-04-06T10:00:03Z",
+  "data": {
+    "request_id": "hitl_uuid_003",
+    "type": "clarification",
+    "title": "분석 대상을 선택해주세요",
+    "description": "의도가 불명확하여 분석 대상을 확인합니다.",
+    "priority": "medium",
+    "input_type": "choice",
+    "options": ["네이버 트렌드", "유튜브 트렌드", "광고 성과", "이미지 생성"],
+    "original_input": "분석해줘",
+    "ambiguity": "분석 대상이 명시되지 않았습니다.",
+    "wait_minutes": 5
+  }
+}
+```
+
+> ※ `original_input`, `ambiguity`는 HITLRequest.data에서 flat하게 펼쳐짐 (data.data 중첩 방지)
+
+#### hitl_input_request
+
+```json
+{
+  "type": "hitl_input_request",
+  "session_id": "session_001",
+  "timestamp": "2026-04-06T10:00:15Z",
+  "data": {
+    "request_id": "hitl_uuid_005",
+    "type": "input",
+    "title": "분석 기간을 선택해주세요",
+    "description": "분석할 기간을 선택하면 해당 기간의 데이터로 실행합니다.",
+    "priority": "low",
+    "input_type": "choice",
+    "options": ["7d", "30d", "90d"],
+    "field": "date_range",
+    "default_value": "30d",
+    "labels": { "7d": "최근 7일", "30d": "최근 30일", "90d": "최근 3개월" },
+    "wait_minutes": 5
+  }
+}
+```
+
+### 6.2 Client → Server: HITL 응답
+
+```json
+// Plan 승인
+{
+  "type": "hitl_plan_response",
+  "session_id": "session_001",
+  "data": {
+    "request_id": "hitl_uuid_001",
+    "action": "approve",
+    "comment": "계획 승인"
+  }
+}
+```
+
+```json
+// 명확화 응답
+{
+  "type": "hitl_clarification_response",
+  "session_id": "session_003",
+  "data": {
+    "request_id": "hitl_uuid_003",
+    "action": "approve",
+    "value": "네이버 트렌드"
+  }
+}
+```
+
+```json
+// 사용자 입력 응답
+{
+  "type": "hitl_input_response",
+  "session_id": "session_001",
+  "data": {
+    "request_id": "hitl_uuid_005",
+    "action": "approve",
+    "value": "30d"
+  }
+}
+```
+
+> clarification/input 응답의 `action: "approve"`는 "사용자가 요청된 정보를 제공함"을 의미한다.
+
+### 6.3 HITL 응답 ACK
+
+```json
+{
+  "type": "hitl_response_ack",
+  "session_id": "session_001",
+  "timestamp": "2026-04-06T10:01:00Z",
+  "data": {
+    "request_id": "hitl_uuid_001",
+    "action": "approve",
+    "success": true
+  }
+}
+```
+
+### 6.4 HITL 타임아웃
+
+```json
+{
+  "type": "hitl_timeout",
+  "session_id": "session_001",
+  "timestamp": "2026-04-06T10:05:00Z",
+  "data": {
+    "request_id": "hitl_uuid_001",
+    "default_action": "approve",
+    "wait_minutes": 5
+  }
+}
+```
+
+---
+
+## 7. 연결 관리 및 재연결
+
+### 7.1 재연결 — 멀티세션 resume
+
+```
+기존: resume_from=msg_042 (단일 세션)
+
+POC (멀티플렉싱): 세션별 last_message_id를 복수 전달
+```
+
+```
+ws://host/ws/stream?user_id={uuid}
+  → auth 메시지 전송
+  → resume 메시지 전송:
+
+{
+  "type": "resume",
+  "data": {
+    "sessions": {
+      "session_001": "sess001_7",     // 이 세션은 msg_7까지 받음
+      "session_002": "sess002_3",     // 이 세션은 msg_3까지 받음
+      "session_003": null             // 이 세션은 아직 이벤트 못 받음
+    }
+  }
+}
+```
+
+> 서버는 각 세션별로 누락된 메시지를 재전송.
+> `null`이면 해당 세션의 모든 버퍼 메시지 전송.
+
+### 7.2 Heartbeat 미응답
+
+```
+pong 미수신 2회 연속 → 서버가 close(4408, "ping timeout")
+클라이언트 자동 재연결 (exponential backoff: 1s → 2s → 4s → 8s → max 30s)
+```
+
+### 7.3 Close Codes
+
+| Code | 의미 | FE 대응 |
+|------|------|---------|
+| 1000 | 정상 종료 | — |
+| 4401 | Unauthorized (auth 5초 초과) | 로그인 페이지 이동 |
+| 4403 | Forbidden (JWT 무효) | 토큰 갱신 후 재연결 |
+| 4408 | Ping timeout | 자동 재연결 |
+| 4500 | Server error | 재연결 + 에러 표시 |
+
+---
+
+## 8. 시나리오
+
+### 8.1 시나리오 A: 데이터 분석 (채팅 A에서)
+
+```
+ws/stream (AE 공유):
+
+  workflow_started      { session_id: "session_001", ... }
+  layer_start           { session_id: "session_001", layer: "cognitive" }
+  layer_complete        { session_id: "session_001", layer: "cognitive", next: "planning" }
+  plan_generated        { session_id: "session_001", todos: [5개] }
+
+ws/hitl (AE 공유):
+
+  hitl_plan_review      { session_id: "session_001", priority: "medium" }
+  ← hitl_plan_response  { session_id: "session_001", action: "approve" }
+  → hitl_response_ack   { session_id: "session_001", success: true }
+
+ws/stream:
+
+  plan_approved         { session_id: "session_001" }
+  layer_start           { session_id: "session_001", layer: "execution" }
+  todo_started          { session_id: "session_001", tool: "naver_collector" }
+  todo_completed        { session_id: "session_001", tool: "naver_collector" }
+  step_preview          { session_id: "session_001", tool: "naver_collector", preview_type: "data_sample" }
+  todo_started          { session_id: "session_001", tool: "text_preprocessor" }
+  todo_completed        { session_id: "session_001" }
+  step_preview          { session_id: "session_001", tool: "text_preprocessor", preview_type: "statistics" }
+  ... (keyword_extractor, trend_detector, insight_extractor 동일 패턴)
+  layer_complete        { session_id: "session_001", layer: "execution" }
+  layer_start           { session_id: "session_001", layer: "response" }
+  token_stream × N      { session_id: "session_001" }
+  complete              { session_id: "session_001", step_previews: [5개] }
+  memory_compressed     { session_id: "session_001", summary: "..." }
+```
+
+### 8.2 시나리오 B: 채팅 2개 동시 실행 (HITL 큐잉)
+
+```
+AE가 채팅 A(데이터 분석)와 채팅 B(이미지 생성)를 동시 실행
+
+ws/stream:
+  workflow_started  { session_id: "session_001" }  // 채팅 A
+  workflow_started  { session_id: "session_002" }  // 채팅 B
+  ... (두 세션의 이벤트가 섞여서 도착 — FE가 session_id로 분배)
+
+ws/hitl:
+  // 두 세션에서 동시에 HITL 발생
+  hitl_plan_review       { session_id: "session_001", priority: "medium" }
+  hitl_approval_request  { session_id: "session_002", priority: "urgent" }
+
+  // FE: priority 기준으로 session_002(urgent)를 먼저 표시
+  // AE가 session_002 승인 → session_001 검토 순서로 처리
+```
+
+---
+
+## 9. 백엔드 구현
+
+### 9.1 ConnectionManager — User 기반
+
+```python
+from fastapi import WebSocket
+from typing import Dict, Optional
+import redis.asyncio as aioredis
+
+class ConnectionManager:
+    """멀티플렉싱 ConnectionManager — user_id 기반
+
+    기존: session_id → Set[WebSocket]
+    POC: user_id → WebSocket (AE당 1개씩)
+    """
+    def __init__(self, redis_url: str = None):
+        self.stream_connections: Dict[str, WebSocket] = {}   # user_id → WS
+        self.hitl_connections: Dict[str, WebSocket] = {}     # user_id → WS
+        self.redis = aioredis.from_url(redis_url) if redis_url else None
+
+    async def connect_stream(self, user_id: str, websocket: WebSocket):
+        # 기존 연결이 있으면 교체 (탭 전환 등)
+        old = self.stream_connections.get(user_id)
+        if old:
+            try:
+                await old.close(code=1000, reason="replaced")
+            except Exception:
+                pass
+        self.stream_connections[user_id] = websocket
+
+    async def connect_hitl(self, user_id: str, websocket: WebSocket):
+        old = self.hitl_connections.get(user_id)
+        if old:
+            try:
+                await old.close(code=1000, reason="replaced")
+            except Exception:
+                pass
+        self.hitl_connections[user_id] = websocket
+
+    async def send_to_user_stream(self, user_id: str, message: dict):
+        """특정 AE의 stream 채널로 메시지 전송"""
+        ws = self.stream_connections.get(user_id)
+        if ws:
+            try:
+                await ws.send_json(message)
+            except Exception:
+                del self.stream_connections[user_id]
+
+    async def send_to_user_hitl(self, user_id: str, message: dict):
+        """특정 AE의 hitl 채널로 메시지 전송"""
+        ws = self.hitl_connections.get(user_id)
+        if ws:
+            try:
+                await ws.send_json(message)
+            except Exception:
+                del self.hitl_connections[user_id]
+```
+
+### 9.2 WebSocket 엔드포인트
+
+```python
+from fastapi import WebSocket, WebSocketDisconnect, Query
+
+@router.websocket("/ws/stream")
+async def stream_endpoint(
+    websocket: WebSocket,
+    user_id: str = Query(...),
+):
+    await websocket.accept()
+
+    # 인증 (5초 내 auth 메시지 필수)
+    auth_result = await authenticate_ws(websocket, timeout=5)
+    if not auth_result:
+        await websocket.close(code=4401, reason="auth timeout")
+        return
+
+    await manager.connect_stream(user_id, websocket)
+
+    # resume 처리 (멀티세션)
+    try:
+        first_msg = await asyncio.wait_for(websocket.receive_json(), timeout=3)
+        if first_msg.get("type") == "resume":
+            await handle_resume(user_id, first_msg["data"]["sessions"], websocket)
+    except asyncio.TimeoutError:
+        pass  # resume 없으면 그냥 진행
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            await handle_stream_message(user_id, data, manager)
+    except WebSocketDisconnect:
+        del manager.stream_connections[user_id]
+
+
+@router.websocket("/ws/hitl")
+async def hitl_endpoint(
+    websocket: WebSocket,
+    user_id: str = Query(...),
+):
+    await websocket.accept()
+
+    auth_result = await authenticate_ws(websocket, timeout=5)
+    if not auth_result:
+        await websocket.close(code=4401, reason="auth timeout")
+        return
+
+    await manager.connect_hitl(user_id, websocket)
+
+    # 대기 중인 HITL 요청 전송 (priority 순)
+    await send_pending_hitl_requests(user_id, websocket)
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            await handle_hitl_message(user_id, data, manager)
+    except WebSocketDisconnect:
+        del manager.hitl_connections[user_id]
+```
+
+### 9.3 CallbackHandler — POC
+
+```python
+class WebSocketCallbackHandler:
+    """LangGraph 콜백 — 멀티플렉싱 환경
+
+    user_id로 AE를 식별하고, session_id로 채팅방을 구분한다.
+    모든 이벤트에 session_id를 포함하여 FE 라우터가 분배할 수 있도록 한다.
+    """
+    def __init__(self, session_id: str, user_id: str, client_id: str,
+                 manager: ConnectionManager):
+        self.session_id = session_id
+        self.user_id = user_id
+        self.client_id = client_id
+        self.manager = manager
+        self._msg_counter = 0
+
+    def _next_msg_id(self) -> str:
+        self._msg_counter += 1
+        return f"{self.session_id[:8]}_{self._msg_counter}"
+
+    def _now(self) -> str:
+        # from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    async def _send_stream(self, event_type: str, data: dict):
+        """stream 채널로 전송 — user_id 기반"""
+        await self.manager.send_to_user_stream(self.user_id, {
+            "type": event_type,
+            "session_id": self.session_id,
+            "message_id": self._next_msg_id(),
+            "timestamp": self._now(),
+            "data": data,
+        })
+
+    async def _send_hitl(self, event_type: str, data: dict):
+        """hitl 채널로 전송 — user_id 기반"""
+        await self.manager.send_to_user_hitl(self.user_id, {
+            "type": event_type,
+            "session_id": self.session_id,
+            "timestamp": self._now(),
+            "data": data,
+        })
+
+    # ─── Pipeline 이벤트 ───
+
+    async def on_workflow_started(self, user_input: str):
+        await self._send_stream("workflow_started", {
+            "user_input": user_input,
+            "client_id": self.client_id,
+        })
+
+    async def on_layer_start(self, layer: str):
+        DESCRIPTIONS = {
+            "cognitive": "의도 분석 시작",
+            "planning": "실행 계획 수립",
+            "execution": "Tool 실행",
+            "response": "응답 생성",
+        }
+        await self._send_stream("layer_start", {
+            "layer": layer,
+            "description": DESCRIPTIONS.get(layer, ""),
+        })
+
+    async def on_layer_complete(self, layer: str, result: dict,
+                                 next_layer: str = None, duration_ms: float = 0):
+        data = {"layer": layer, "result": result, "duration_ms": duration_ms}
+        if next_layer:
+            data["next_layer"] = next_layer
+        await self._send_stream("layer_complete", data)
+
+    async def on_plan_generated(self, plan: "Plan"):
+        plan_dict = plan.model_dump(by_alias=True)
+        plan_dict["todos"] = [
+            {"id": t["id"], "task": t["task"], "tool": t["tool"],
+             "status": t["status"], "priority": t.get("priority", 5),
+             "depends_on": t.get("depends_on", [])}
+            for t in plan_dict.get("todos", [])
+        ]
+        await self._send_stream("plan_generated", plan_dict)
+
+    async def on_plan_approved(self, plan_id: str, approved_by: str = "user"):
+        await self._send_stream("plan_approved", {
+            "plan_id": plan_id,
+            "approved_by": approved_by,
+        })
+
+    # ─── Execution 이벤트 ───
+
+    async def on_todo_started(self, todo_id: str, task: str, tool: str,
+                               estimated_duration_sec: int = 300):
+        await self._send_stream("todo_started", {
+            "todo_id": todo_id, "task": task, "tool": tool,
+            "status": "in_progress",
+            "estimated_duration_sec": estimated_duration_sec,
+        })
+
+    async def on_todo_completed(self, todo_id: str, task: str,
+                                 result_summary: dict, next_todos: list,
+                                 duration_ms: float = 0):
+        await self._send_stream("todo_completed", {
+            "todo_id": todo_id, "task": task, "status": "completed",
+            "result_summary": result_summary,
+            "duration_ms": duration_ms,
+            "next_todos": next_todos,
+        })
+
+    async def on_todo_failed(self, todo_id: str, task: str, error: dict):
+        await self._send_stream("todo_failed", {
+            "todo_id": todo_id, "task": task, "status": "failed",
+            "error": error,
+        })
+
+    # ─── Step Preview ★ ───
+
+    async def on_step_preview(self, preview: dict):
+        """단계별 미리보기 → stream 채널. todo_completed 직후 호출."""
+        await self._send_stream("step_preview", preview)
+
+    # ─── HITL ───
+
+    async def on_hitl_request(self, hitl_request: dict):
+        hitl_type = hitl_request.get("type")
+        event_map = {
+            "plan_review":    "hitl_plan_review",
+            "approval":       "hitl_approval_request",
+            "clarification":  "hitl_clarification_request",
+            "input":          "hitl_input_request",
+        }
+        event_type = event_map.get(hitl_type, "hitl_request")
+
+        payload = {**hitl_request}
+        if hitl_type in ("clarification", "input"):
+            inner_data = payload.pop("data", {})
+            payload.update(inner_data)
+
+        await self._send_hitl(event_type, payload)
+
+    # ─── Token / Complete / Failed ───
+
+    async def on_token_stream(self, token: str, accumulated: str):
+        await self._send_stream("token_stream", {
+            "token": token,
+            "accumulated_text": accumulated,
+            "layer": "response",
+        })
+
+    async def on_complete(self, response: dict, statistics: dict):
+        await self._send_stream("complete", {
+            "status": "success",
+            "response": response,
+            "statistics": statistics,
+        })
+
+    async def on_failed(self, error: dict):
+        await self._send_stream("failed", {
+            "status": "failed",
+            "error": error,
+            "partial_results": None,
+        })
+
+    # ─── Memory ───
+
+    async def on_memory_compressed(self, memory: dict):
+        """장기 기억 압축 완료 → stream 채널"""
+        await self._send_stream("memory_compressed", memory)
+
+    # ─── Control ACK ───
+
+    async def on_control_ack(self, command: str, success: bool,
+                              todo_id: str = None, error: dict = None):
+        await self._send_stream("control_ack", {
+            "command": command,
+            "success": success,
+            "todo_id": todo_id,
+            "error": error,
+        })
+```
+
+---
+
+## 10. 프론트엔드 통합
+
+### 10.1 메시지 라우터
+
+```typescript
+// FE: 멀티플렉싱 메시지 라우터
+const streamSocket = new WebSocket(`ws://host/ws/stream?user_id=${userId}`);
+
+streamSocket.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+
+  // auth_success는 인라인 처리
+  if (msg.type === "auth_success") return;
+  if (msg.type === "ping") { streamSocket.send(JSON.stringify({ type: "pong" })); return; }
+
+  const sessionId = msg.session_id;
+
+  // 해당 채팅방 컴포넌트로 라우팅
+  const handler = streamMessageHandlers[msg.type];
+  if (handler) {
+    handler(sessionId, msg.data);
+  }
+
+  // 현재 보고 있는 채팅방이 아니면 배지 업데이트
+  if (sessionId !== currentActiveSession) {
+    store.dispatch(incrementUnreadBadge(sessionId));
+  }
+};
+```
+
+### 10.2 Stream 핸들러 맵
+
+```typescript
+const streamMessageHandlers: Record<string, (sessionId: string, data: any) => void> = {
+  workflow_started:   (sid, d) => store.dispatch(setWorkflowStarted({ sessionId: sid, ...d })),
+  layer_start:        (sid, d) => store.dispatch(setLayerStart({ sessionId: sid, ...d })),
+  layer_complete:     (sid, d) => store.dispatch(setLayerComplete({ sessionId: sid, ...d })),
+  plan_generated:     (sid, d) => store.dispatch(setPlan({ sessionId: sid, ...d })),
+  plan_approved:      (sid, d) => store.dispatch(setPlanApproved({ sessionId: sid, ...d })),
+  todo_started:       (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
+  todo_completed:     (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
+  todo_failed:        (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
+  step_preview:       (sid, d) => store.dispatch(addStepPreview({ sessionId: sid, ...d })),
+  token_stream:       (sid, d) => store.dispatch(appendToken({ sessionId: sid, token: d.token })),
+  complete:           (sid, d) => store.dispatch(setComplete({ sessionId: sid, ...d })),
+  failed:             (sid, d) => store.dispatch(setFailed({ sessionId: sid, ...d })),
+  error:              (sid, d) => store.dispatch(addError({ sessionId: sid, ...d })),
+  control_ack:        (sid, d) => { if (!d.success) showToast(`명령 실패: ${d.error?.message}`); },
+  memory_compressed:  (sid, d) => { store.dispatch(setMemoryCompressed({ sessionId: sid, ...d })); showToast("기억 저장됨"); },
+  session_deleted:    (sid, d) => { store.dispatch(removeSession(sid)); showToast("채팅방이 삭제되었습니다"); },
+};
+```
+
+### 10.3 HITL 핸들러 맵
+
+```typescript
+const hitlMessageHandlers: Record<string, (sessionId: string, data: any) => void> = {
+  hitl_plan_review:          (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showHitlModal(sid, d); },
+  hitl_approval_request:     (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showApprovalModal(sid, d); },
+  hitl_clarification_request:(sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showClarificationModal(sid, d); },
+  hitl_input_request:        (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showInputModal(sid, d); },
+  hitl_response_ack:         (sid, d) => { if (!d.success) showToast("HITL 응답 실패"); },
+  hitl_timeout:              (sid, d) => { store.dispatch(clearHitlRequest(sid, d.request_id)); showToast(`시간 초과 — ${d.default_action} 실행됨`); },
+};
+```
+
+> 모든 핸들러의 첫 번째 인자가 `sessionId` — 멀티플렉싱 핵심.
+
+### 10.4 Redux Store 구조 (멀티세션)
+
+```typescript
+interface AppState {
+  sessions: {
+    [sessionId: string]: {
+      status: string;
+      currentLayer: string | null;
+      plan: Plan | null;
+      todos: TodoItem[];
+      stepPreviews: StepPreview[];
+      tokenBuffer: string;
+      hitlPending: HITLRequest[];  // 배열 — 멀티세션이므로 복수 가능
+      unreadCount: number;
+    };
+  };
+  activeSessionId: string | null;
+  longTermMemories: LongTermMemory[];
+}
+```
+
+---
+
+## 11. 보안
+
+### 11.1 인증
+
+```typescript
+// 연결 후 첫 메시지로 인증
+interface WsAuthMessage {
+  type: "auth";
+  data: { token: string; };
+}
+
+// 성공 응답
+interface WsAuthSuccessMessage {
+  type: "auth_success";
+  data: { user_id: string; expires_at: string; };
+}
+```
+
+| 규칙 | 설명 |
+|------|------|
+| 연결 후 5초 내 `auth` 필수 | 초과 시 close(4401) |
+| `auth` 전 다른 메시지는 무시 | |
+| JWT 검증 실패 시 close(4403) | |
+
+---
+
+## Change Log
+
+| 버전 | 날짜 | 변경 내용 |
+|------|------|-----------|
+| 1.0 | 2026-04-06 | POC 초판. 멀티플렉싱, step_preview, memory_compressed, HITL 큐잉, 멀티세션 resume |
+
+---
+
+*Related: [DATA_MODELS_poc.md](DATA_MODELS_poc.md) | [INTERFACE_CONTRACT_poc.md](INTERFACE_CONTRACT_poc.md)*
