@@ -110,21 +110,36 @@ ws://host/ws/stream?user_id=550e8400-e29b-41d4-a716-446655440000
 ### 2.3 제어 명령 (Client → Server)
 
 ```json
-// 취소 (특정 세션의 실행)
+// 일시정지 (사용자가 pause 버튼 클릭)
+{ "type": "control_pause", "session_id": "session_001", "data": { "reason": "중간 결과 확인" } }
+
+// 재개
+{ "type": "control_resume", "session_id": "session_001", "data": {} }
+
+// 취소
 { "type": "control_cancel", "session_id": "session_001", "data": { "reason": "사용자 취소" } }
 
 // Todo 건너뜀
 { "type": "control_skip", "session_id": "session_001", "data": { "todo_id": "todo_003", "reason": "불필요" } }
 ```
 
-> POC 제외: `control_pause`, `control_resume`, `control_retry`
+> POC 제외: `control_retry` (재시도 미지원)
 
 **제어 명령 서버 사이드 검증:**
 
 | 명령 | 허용 조건 | 에러 |
 |------|-----------|------|
-| `control_cancel` | 세션 status ∈ {created, running} | `SESSION_INVALID_STATE` |
+| `control_pause` | 세션 status = `running` | `SESSION_INVALID_STATE` |
+| `control_resume` | 세션 status = `paused` | `SESSION_INVALID_STATE` |
+| `control_cancel` | 세션 status ∈ {created, running, paused} | `SESSION_INVALID_STATE` |
 | `control_skip` | todo.status ∈ {pending, blocked, needs_approval} | `EXECUTION_INVALID_STATE` |
+
+**pause 시 동작:**
+1. 현재 실행 중인 Todo가 완료될 때까지 대기 (즉시 중단 아님)
+2. 완료 후 다음 Todo 실행을 보류
+3. SessionStatus → `paused`, PlanStatus → `paused`
+4. 사용자에게 현재까지의 step_preview + 중간 결과 표시
+5. `control_resume` 수신 시 다음 Todo부터 이어서 실행
 
 ---
 
@@ -482,7 +497,39 @@ interface BaseMessage {
 }
 ```
 
-### 5.7 Session Deleted ★ POC
+### 5.7 Session Paused / Resumed
+
+```json
+{
+  "type": "session_paused",
+  "session_id": "session_001",
+  "message_id": "sess001_pause",
+  "timestamp": "2026-04-06T10:01:00Z",
+  "data": {
+    "reason": "중간 결과 확인",
+    "current_todo_id": "todo_003",
+    "completed_todos": ["todo_001", "todo_002"],
+    "step_previews_so_far": 2
+  }
+}
+```
+
+```json
+{
+  "type": "session_resumed",
+  "session_id": "session_001",
+  "message_id": "sess001_resume",
+  "timestamp": "2026-04-06T10:03:00Z",
+  "data": {
+    "next_todo_id": "todo_003"
+  }
+}
+```
+
+> pause 시 현재 실행 중인 Todo는 완료까지 진행한 후 정지.
+> resume 시 다음 대기 중인 Todo부터 실행 재개.
+
+### 5.8 Session Deleted ★ POC
 
 ```json
 {
@@ -1122,6 +1169,24 @@ class WebSocketCallbackHandler:
             "todo_id": todo_id,
             "error": error,
         })
+
+    # ─── Pause / Resume ───
+
+    async def on_session_paused(self, reason: str, current_todo_id: str,
+                                 completed_todos: list, previews_count: int):
+        """사용자 pause → stream 채널. 현재 Todo 완료 후 정지."""
+        await self._send_stream("session_paused", {
+            "reason": reason,
+            "current_todo_id": current_todo_id,
+            "completed_todos": completed_todos,
+            "step_previews_so_far": previews_count,
+        })
+
+    async def on_session_resumed(self, next_todo_id: str):
+        """사용자 resume → stream 채널. 다음 Todo부터 재개."""
+        await self._send_stream("session_resumed", {
+            "next_todo_id": next_todo_id,
+        })
 ```
 
 ---
@@ -1174,6 +1239,8 @@ const streamMessageHandlers: Record<string, (sessionId: string, data: any) => vo
   failed:             (sid, d) => store.dispatch(setFailed({ sessionId: sid, ...d })),
   error:              (sid, d) => store.dispatch(addError({ sessionId: sid, ...d })),
   control_ack:        (sid, d) => { if (!d.success) showToast(`명령 실패: ${d.error?.message}`); },
+  session_paused:     (sid, d) => { store.dispatch(setSessionPaused({ sessionId: sid, ...d })); showToast("작업이 일시정지되었습니다"); },
+  session_resumed:    (sid, d) => { store.dispatch(setSessionResumed({ sessionId: sid, ...d })); },
   memory_compressed:  (sid, d) => { store.dispatch(setMemoryCompressed({ sessionId: sid, ...d })); showToast("기억 저장됨"); },
   session_deleted:    (sid, d) => { store.dispatch(removeSession(sid)); showToast("채팅방이 삭제되었습니다"); },
 };

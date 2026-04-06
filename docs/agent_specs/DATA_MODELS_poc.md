@@ -48,7 +48,7 @@ ADALLPIN POC의 AI 에이전트 파이프라인 데이터 모델을 정의합니
 | 메모리 | trace only | **단기 메모리 + 장기 기억 압축** |
 | 중간 미리보기 | 없음 | **각 단계 완료 시 FE에 결과 일부 전송** |
 | WebSocket | 세션당 2개 | **AE당 2개 고정 (멀티플렉싱)** |
-| ExecutionStrategy | 5종 | **SINGLE, SEQUENTIAL만** |
+| ExecutionStrategy | 5종 | **SINGLE, SEQUENTIAL, PARALLEL** |
 
 ---
 
@@ -180,9 +180,36 @@ class Layer(str, Enum):
 
 ```python
 class ExecutionStrategy(str, Enum):
-    """POC: SINGLE/SEQUENTIAL만 지원"""
-    SINGLE      = "single"
-    SEQUENTIAL  = "sequential"
+    """실행 전략 — Orchestrator가 Todo의 depends_on 기반으로 자동 판단"""
+    SINGLE      = "single"       # Todo 1개만 실행
+    SEQUENTIAL  = "sequential"   # 순차 실행 (모든 Todo에 직렬 의존성)
+    PARALLEL    = "parallel"     # 병렬 실행 (의존성 없는 Todo들 동시 실행)
+```
+
+**Orchestrator 실행 전략 판단:**
+
+```python
+def determine_strategy(todos: List[TodoItem]) -> ExecutionStrategy:
+    """Todo의 depends_on을 분석하여 실행 전략을 자동 결정"""
+    if len(todos) <= 1:
+        return ExecutionStrategy.SINGLE
+    independent = [t for t in todos if not t.depends_on]
+    if len(independent) >= 2:
+        return ExecutionStrategy.PARALLEL
+    return ExecutionStrategy.SEQUENTIAL
+```
+
+**병렬 실행 흐름:**
+
+```
+Orchestrator는 매 Step마다 Plan.get_ready_todos()를 호출하여
+의존성이 충족된 Todo를 모두 가져와 동시에 실행한다.
+
+예시:
+  Step 1: todo_001(naver) + todo_002(youtube) 동시 실행  ← depends_on: []
+  Step 2: todo_003(전처리) 실행                          ← depends_on: [001, 002] 완료 확인
+  Step 3: todo_004(키워드) 실행                          ← depends_on: [003]
+  Step 4: todo_005(인사이트) 실행                        ← depends_on: [004]
 ```
 
 ### 2.7 TodoStatus
@@ -208,12 +235,11 @@ class PlanStatus(str, Enum):
     PENDING_APPROVAL = "pending_approval"
     APPROVED         = "approved"
     EXECUTING        = "executing"
+    PAUSED           = "paused"      # 사용자 pause 시
     COMPLETED        = "completed"
     FAILED           = "failed"
     CANCELLED        = "cancelled"
 ```
-
-> POC에서 `paused` 제거 — pause/resume 미지원.
 
 ### 2.9 SessionStatus
 
@@ -221,24 +247,35 @@ class PlanStatus(str, Enum):
 class SessionStatus(str, Enum):
     CREATED      = "created"
     RUNNING      = "running"
+    PAUSED       = "paused"          # 사용자가 pause 버튼으로 중단
     COMPLETED    = "completed"
     FAILED       = "failed"
     CANCELLED    = "cancelled"
 ```
 
-> POC에서 `paused`, `hitl_waiting`, `expired` 제거.
-
 ### 2.10 HITLRequestType
 
 ```python
 class HITLRequestType(str, Enum):
+    """HITL 요청 유형 — 시스템 요청 4종 + 사용자 중단 1종"""
+    # 시스템 → 사용자 (Tool이 사용자 개입 요청)
     PLAN_REVIEW    = "plan_review"
     APPROVAL       = "approval"
     CLARIFICATION  = "clarification"
     INPUT          = "input"
+    # 사용자 → 시스템 (AE가 직접 중단)
+    USER_PAUSE     = "user_pause"    # pause 버튼 → 작업 중단, 중간 결과 확인
 ```
 
-> POC에서 `budget_review` 제거 — 예산 재배치 기능 미포함.
+> **HITL 트리거 2가지:**
+> - **시스템 트리거** (plan_review, approval, clarification, input): Tool이 사용자 확인 필요하다고 판단
+> - **사용자 트리거** (user_pause): AE가 언제든 pause 버튼으로 작업 중단 가능
+
+> **에이전트별 HITL 범위:**
+> | 에이전트 | 시스템 트리거 (tool → 사용자) | 사용자 트리거 (user_pause) | POC 포함 |
+> |---------|---------------------------|------------------------|---------|
+> | 실행 에이전트 | O | O | O |
+> | 모니터링 에이전트 | O | O | X |
 
 ### 2.11 HITLPriority
 
@@ -504,7 +541,7 @@ VALID_TRANSITIONS: dict[str, list[str]] = {
 
 ```python
 class Plan(BaseModel):
-    """실행 계획 — POC: SEQUENTIAL만 지원, pause 없음"""
+    """실행 계획 — POC: SEQUENTIAL/PARALLEL 지원, pause 지원"""
     plan_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     session_id: str        # 어떤 채팅방에서 생성된 Plan인지
     version: int = 1

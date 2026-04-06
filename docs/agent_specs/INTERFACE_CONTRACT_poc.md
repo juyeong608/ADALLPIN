@@ -35,7 +35,6 @@ ADALLPIN POC의 **FE ↔ BE 인터페이스 계약**을 정의합니다.
 | fail 재시도 | failed 즉시 final |
 | 실시간 모니터링 | anomaly_detector 미포함 |
 | 예산 재배치 API | budget_review 미포함 |
-| pause/resume | POC 불필요 |
 | Plan 롤백 | POC 불필요 |
 | Rate Limiting | POC 불필요 |
 
@@ -47,6 +46,8 @@ ADALLPIN POC의 **FE ↔ BE 인터페이스 계약**을 정의합니다.
 | 메모리 API | 장기 기억 조회 |
 | 중간 미리보기 | 단계별 결과 조회 |
 | WebSocket 멀티플렉싱 | AE당 2개 고정 |
+| pause/resume | 사용자가 언제든 작업 중단/재개 가능 |
+| 병렬 실행 | depends_on 기반 Orchestrator 자동 판단 |
 
 ---
 
