@@ -1,13 +1,21 @@
 import React from 'react';
 import { useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
 import { closeChatPanel } from '../../features/chatPanel/chatPanelSlice';
-import { X } from 'lucide-react';
+import { X, Maximize2 } from 'lucide-react';
 import { ChatCore } from './ChatCore';
 
 export const SideChatPanel: React.FC = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const handleClose = () => {
+    dispatch(closeChatPanel());
+  };
+
+  const handleFullScreen = () => {
+    // 에이전트 탭으로 이동 (동일 세션 유지)
+    navigate('/agent');
     dispatch(closeChatPanel());
   };
 
@@ -22,12 +30,21 @@ export const SideChatPanel: React.FC = () => {
             <span className="text-xs text-green-600 font-medium">Connected</span>
           </div>
         </div>
-        <button
-          onClick={handleClose}
-          className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <X className="w-5 h-5 text-gray-500" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleFullScreen}
+            className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors group"
+            title="전체화면"
+          >
+            <Maximize2 className="w-5 h-5 text-gray-500 group-hover:text-gray-700" />
+          </button>
+          <button
+            onClick={handleClose}
+            className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-500" />
+          </button>
+        </div>
       </div>
 
       {/* Chat Content */}

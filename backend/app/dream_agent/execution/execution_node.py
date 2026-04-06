@@ -70,8 +70,8 @@ async def execution_node(state: AgentState) -> Command[Any]:
         if all(dep_id in completed_ids for dep_id in depends_on):
             ready_todos.append(todo_dict)
 
-    # 우선순위순 정렬
-    ready_todos.sort(key=lambda t: t.get("priority", 5))
+    # 원래 순서 유지 (리스트에 나타난 순서대로)
+    # priority 정렬 제거 - 사용자가 보기에 자연스러운 순서로 실행
 
     if not ready_todos:
         # 실행할 Todo 없음 → response로
@@ -107,6 +107,14 @@ async def execution_node(state: AgentState) -> Command[Any]:
         tool=todo.tool,
         ready_count=len(ready_todos),
     )
+
+    # 실행 전 in_progress 상태로 업데이트하기 위한 Command 반환
+    # 이렇게 하면 프론트엔드가 즉시 상태 변경을 볼 수 있음
+    in_progress_todo = {
+        **todo_dict,
+        "status": "in_progress",
+        "started_at": datetime.utcnow().isoformat(),
+    }
 
     # 실행
     result = await supervisor.execute(todo, context)

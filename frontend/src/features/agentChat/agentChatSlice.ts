@@ -3,7 +3,6 @@ import {
   PipelineStep,
   TodoItem,
   ChatMessage,
-  TaskItem,
   SystemLog,
   LayerState,
   CognitiveOutput,
@@ -18,15 +17,20 @@ import {
   MOCK_PIPELINE_STEPS,
   MOCK_TODOS,
   MOCK_CHAT_MESSAGES,
-  MOCK_TASKS,
   MOCK_SYSTEM_LOGS
 } from '../../constants/mock';
+
+interface AgentContext {
+  channel?: string;
+  period?: string;
+  retentionData?: Array<{ channel: string; retention: number }>;
+  [key: string]: any;
+}
 
 interface AgentChatState {
   pipelineSteps: PipelineStep[];
   messages: ChatMessage[];
   todos: TodoItem[];
-  tasks: TaskItem[];
   logs: SystemLog[];
   previewContent: string | null;
   isRunning: boolean;
@@ -42,13 +46,15 @@ interface AgentChatState {
   };
   wsConnected: boolean;
   currentLayer: LayerType | null;
+  // 채팅 패널 상태 추가
+  isOpen: boolean;
+  context: AgentContext;
 }
 
 const initialState: AgentChatState = {
   pipelineSteps: MOCK_PIPELINE_STEPS,
   messages: MOCK_CHAT_MESSAGES,
   todos: MOCK_TODOS,
-  tasks: MOCK_TASKS,
   logs: MOCK_SYSTEM_LOGS,
   previewContent: null,
   isRunning: false,
@@ -63,6 +69,9 @@ const initialState: AgentChatState = {
   },
   wsConnected: false,
   currentLayer: null,
+  // 채팅 패널 상태 초기값 추가
+  isOpen: false,
+  context: {},
 };
 
 const agentChatSlice = createSlice({
@@ -81,58 +90,8 @@ const agentChatSlice = createSlice({
       state.inputValue = '';
       state.isRunning = true;
 
-      // Generate dynamic tasks based on the message
-      const message = action.payload.toLowerCase();
-      let newTasks: TaskItem[] = [];
-
-      if (message.includes('성과') && message.includes('분석')) {
-        newTasks = [
-          { id: 't1', index: 1, label: '전체 캠페인 데이터 수집', tags: ['API', '데이터'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't2', index: 2, label: 'ROAS/CPA/CTR 추이 분석', tags: ['분석'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't3', index: 3, label: '매체별 성과 비교', tags: ['분석'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't4', index: 4, label: '저성과 구간 식별', tags: ['진단'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't5', index: 5, label: 'AI 개선 제안 생성', tags: ['AI', '가이드'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't6', index: 6, label: '리포트 작성', tags: ['생성'], status: 'pending' as const, layer: 'response' as const },
-        ];
-      } else if (message.includes('소재') && (message.includes('만들') || message.includes('생성'))) {
-        newTasks = [
-          { id: 't1', index: 1, label: '기존 소재 성과 분석', tags: ['분석', '데이터'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't2', index: 2, label: '타겟 오디언스 특성 파악', tags: ['타겟팅'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't3', index: 3, label: '트렌드 키워드 수집', tags: ['트렌드', '수집'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't4', index: 4, label: 'AI 카피 생성 (3종)', tags: ['AI', '생성'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't5', index: 5, label: '이미지 템플릿 매칭', tags: ['생성'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't6', index: 6, label: 'A/B 테스트 세팅', tags: ['검증'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't7', index: 7, label: 'HITL 승인 요청', tags: ['승인'], status: 'pending' as const, layer: 'response' as const },
-        ];
-      } else if (message.includes('예산') && (message.includes('재배분') || message.includes('추천'))) {
-        newTasks = [
-          { id: 't1', index: 1, label: '현재 예산 배분 현황 확인', tags: ['데이터'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't2', index: 2, label: '매체별 효율성 분석', tags: ['분석'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't3', index: 3, label: '시뮬레이션 실행', tags: ['AI', '분석'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't4', index: 4, label: '최적 배분안 도출', tags: ['AI', '가이드'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't5', index: 5, label: '예상 효과 계산', tags: ['분석'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't6', index: 6, label: 'HITL 승인 요청', tags: ['승인'], status: 'pending' as const, layer: 'response' as const },
-        ];
-      } else if (message.includes('타겟') && message.includes('분석')) {
-        newTasks = [
-          { id: 't1', index: 1, label: '현재 타겟팅 설정 확인', tags: ['데이터'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't2', index: 2, label: '오디언스별 성과 데이터 수집', tags: ['API', '수집'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't3', index: 3, label: '페르소나별 CTR/CVR 분석', tags: ['분석'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't4', index: 4, label: '관심사/행동 패턴 분석', tags: ['AI', '분석'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't5', index: 5, label: '신규 타겟 세그먼트 제안', tags: ['AI', '타겟팅'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't6', index: 6, label: '타겟별 메시지 매칭', tags: ['가이드'], status: 'pending' as const, layer: 'response' as const },
-        ];
-      } else {
-        // Default tasks for other messages
-        newTasks = [
-          { id: 't1', index: 1, label: '요청 사항 분석', tags: ['분석'], status: 'pending' as const, layer: 'cognitive' as const },
-          { id: 't2', index: 2, label: '관련 데이터 수집', tags: ['데이터', '수집'], status: 'pending' as const, layer: 'planning' as const },
-          { id: 't3', index: 3, label: 'AI 처리 실행', tags: ['AI'], status: 'pending' as const, layer: 'execution' as const },
-          { id: 't4', index: 4, label: '결과 생성', tags: ['생성'], status: 'pending' as const, layer: 'response' as const },
-        ];
-      }
-
-      state.tasks = newTasks;
+      // todos는 백엔드의 planning layer에서 실제 계획이 오면 setTodos로 업데이트됨
+      state.todos = [];
 
       // Reset layers for new task
       state.layers = {
@@ -142,8 +101,15 @@ const agentChatSlice = createSlice({
         response: { status: 'idle', output: null, error: null },
       };
     },
-    addAiResponse: (state, action: PayloadAction<ChatMessage>) => {
-      state.messages.push(action.payload);
+    addAiResponse: (state, action: PayloadAction<string>) => {
+      const aiMessage: ChatMessage = {
+        id: `msg-${Date.now()}`,
+        role: 'assistant',
+        cardType: 'text',
+        content: action.payload,
+        timestamp: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
+      };
+      state.messages.push(aiMessage);
       state.isRunning = false;
     },
     confirmClarify: (state) => {
@@ -183,6 +149,15 @@ const agentChatSlice = createSlice({
         Object.assign(todo, action.payload.updates);
       }
     },
+    setTodos: (state, action: PayloadAction<TodoItem[]>) => {
+      console.log('[agentChatSlice] setTodos called with:', action.payload);
+      state.todos = action.payload;
+      // controlMode는 사용자가 명시적으로 활성화할 때만 켜짐
+      console.log('[agentChatSlice] todos state after update:', state.todos);
+    },
+    setControlMode: (state, action: PayloadAction<boolean>) => {
+      state.controlMode = action.payload;
+    },
     approveTodo: (state) => {
       if (state.hitlPending) {
         state.hitlPending = null;
@@ -194,12 +169,6 @@ const agentChatSlice = createSlice({
     },
     setPreviewContent: (state, action: PayloadAction<string | null>) => {
       state.previewContent = action.payload;
-    },
-    updateTaskStatus: (state, action: PayloadAction<{ id: string; status: TaskItem['status'] }>) => {
-      const task = state.tasks.find(t => t.id === action.payload.id);
-      if (task) {
-        task.status = action.payload.status;
-      }
     },
     setInputValue: (state, action: PayloadAction<string>) => {
       state.inputValue = action.payload;
@@ -268,6 +237,40 @@ const agentChatSlice = createSlice({
       };
       state.currentLayer = null;
     },
+    // 채팅 패널 관련 액션 추가
+    openChatPanel: (state) => {
+      state.isOpen = true;
+    },
+    closeChatPanel: (state) => {
+      state.isOpen = false;
+    },
+    toggleChatPanel: (state) => {
+      state.isOpen = !state.isOpen;
+    },
+    setAgentContext: (state, action: PayloadAction<AgentContext>) => {
+      state.context = action.payload;
+    },
+    clearAgentContext: (state) => {
+      state.context = {};
+    },
+    // 초기 메시지 설정 액션 추가
+    setInitialMessage: (state, action: PayloadAction<string>) => {
+      state.inputValue = action.payload;
+      // 선택적으로 메시지를 자동 전송할 수도 있습니다
+      // 자동 전송을 원한다면 아래 주석 해제
+      /*
+      const newMessage: ChatMessage = {
+        id: `msg-${Date.now()}`,
+        role: 'user',
+        cardType: 'text',
+        content: action.payload,
+        timestamp: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
+      };
+      state.messages.push(newMessage);
+      state.inputValue = '';
+      state.isRunning = true;
+      */
+    },
   },
 });
 
@@ -279,10 +282,11 @@ export const {
   updatePipelineStep,
   toggleControlMode,
   updateTodoItem,
+  setTodos,
+  setControlMode,
   approveTodo,
   addLog,
   setPreviewContent,
-  updateTaskStatus,
   setInputValue,
   updateLayerStatus,
   updateLayerOutput,
@@ -290,6 +294,13 @@ export const {
   processEngineMessage,
   setWsConnected,
   resetLayers,
+  // 채팅 패널 관련 액션 export 추가
+  openChatPanel,
+  closeChatPanel,
+  toggleChatPanel,
+  setAgentContext,
+  clearAgentContext,
+  setInitialMessage,
 } = agentChatSlice.actions;
 
 export default agentChatSlice.reducer;

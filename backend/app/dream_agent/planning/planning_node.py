@@ -44,6 +44,7 @@ async def planning_node(state: AgentState) -> Command[Any]:
 
     session_id = state.get("session_id", "")
     cognitive_result = state.get("cognitive_result", {})
+    user_input = state.get("user_input", "")  # state에서 user_input 가져오기
 
     # 컴포넌트 초기화
     planner = PlanGenerator()
@@ -56,11 +57,13 @@ async def planning_node(state: AgentState) -> Command[Any]:
         # 사용 가능한 도구 목록 (TODO: Tool Registry에서 조회)
         available_tools = cognitive_result.get("suggested_tools", [])
 
-        # 1. 계획 생성 (LLM 호출)
+        # 1. 계획 생성 (LLM 호출) - user_input과 cognitive_result 전달
         raw_result = await planner.generate(
             intent=intent,
             session_id=session_id,
             available_tools=available_tools if available_tools else None,
+            user_input=user_input,
+            cognitive_result=cognitive_result,
         )
 
         # 2. Plan 모델로 변환
@@ -108,10 +111,13 @@ async def planning_node(state: AgentState) -> Command[Any]:
         )
 
     except Exception as e:
+        import traceback
         logger.error(
             "Planning node failed",
             session_id=session_id,
             error=str(e),
+            error_type=type(e).__name__,
+            traceback=traceback.format_exc(),
         )
 
         # 폴백: 기본 계획 생성

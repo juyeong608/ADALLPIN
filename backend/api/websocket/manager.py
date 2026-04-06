@@ -6,6 +6,8 @@ Reference: docs/specs/WEBSOCKET_SPEC.md
 """
 
 import asyncio
+import json
+from datetime import datetime, date
 from typing import Any, Optional
 
 from fastapi import WebSocket
@@ -14,6 +16,14 @@ from app.core.logging import get_logger
 from .protocol import ServerMessage
 
 logger = get_logger(__name__)
+
+
+class DateTimeEncoder(json.JSONEncoder):
+    """datetime 객체를 처리하는 JSON Encoder"""
+    def default(self, obj):
+        if isinstance(obj, (datetime, date)):
+            return obj.isoformat()
+        return super().default(obj)
 
 
 class ConnectionManager:
@@ -107,7 +117,9 @@ class ConnectionManager:
             return False
 
         try:
-            await websocket.send_json(data)
+            # datetime 객체를 처리할 수 있는 encoder 사용
+            json_str = json.dumps(data, cls=DateTimeEncoder)
+            await websocket.send_text(json_str)
             return True
         except Exception as e:
             logger.error(

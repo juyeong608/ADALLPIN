@@ -43,6 +43,8 @@ class PlanGenerator:
         intent: Intent,
         session_id: str,
         available_tools: Optional[list[str]] = None,
+        user_input: str = "",
+        cognitive_result: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """계획 생성
 
@@ -50,6 +52,8 @@ class PlanGenerator:
             intent: 분류된 의도
             session_id: 세션 ID
             available_tools: 사용 가능한 도구 목록
+            user_input: 사용자 원본 입력
+            cognitive_result: Cognitive Layer 결과
 
         Returns:
             생성된 계획 (dict)
@@ -68,40 +72,69 @@ class PlanGenerator:
         system_prompt = self._prompt_config.get("system_prompt", "")
         user_template = self._prompt_config.get("user_template", "")
 
-        # 엔티티 포맷
-        entities_str = json.dumps(
-            [{"type": e.type, "value": e.value} for e in intent.entities],
+        # available_tools를 시스템 프롬프트에 포함 - 빈 리스트 처리
+        tools_str = ", ".join(available_tools) if available_tools else "collector, analyzer"
+
+        # 시스템 프롬프트 포맷팅 - 중괄호 이스케이프 처리
+        # JSON 예제의 중괄호를 보호하기 위해 replace 사용
+        formatted_system_prompt = system_prompt.replace("{available_tools}", tools_str)
+
+        # cognitive_result를 문자열로 포맷
+        cognitive_result_str = json.dumps(
+            cognitive_result if cognitive_result else {
+                "intent": {
+                    "domain": intent.domain.value,
+                    "category": intent.category.value if intent.category else "general",
+                    "summary": intent.summary,
+                },
+                "entities": [{"type": e.type, "value": e.value} for e in intent.entities],
+            },
             ensure_ascii=False,
             indent=2,
         )
 
         # 사용자 프롬프트 포맷
         user_prompt = user_template.format(
-            domain=intent.domain.value,
-            category=intent.category.value if intent.category else "general",
-            summary=intent.summary,
-            plan_hint=intent.plan_hint,
-            entities=entities_str,
-            available_tools=", ".join(available_tools),
+            user_input=user_input or intent.raw_input,
+            language=intent.language,
+            cognitive_result=cognitive_result_str,
         )
 
         try:
+            # 디버그용 로깅 추가
+            logger.info(
+                "Calling LLM for plan generation",
+                session_id=session_id,
+                available_tools_count=len(available_tools),
+                has_cognitive_result=bool(cognitive_result),
+                user_input_preview=user_input[:100] if user_input else "None",
+            )
+
             # LLM 호출
             result = await self.client.generate_json(
                 prompt=user_prompt,
-                system_prompt=system_prompt,
+                system_prompt=formatted_system_prompt,
             )
 
             logger.info(
                 "Plan generated",
                 session_id=session_id,
-                todo_count=len(result.get("todos", [])),
+                result_type=type(result).__name__,
+                result_keys=list(result.keys()) if isinstance(result, dict) else None,
+                todo_count=len(result.get("todos", [])) if isinstance(result, dict) else 0,
             )
 
             return result
 
         except Exception as e:
-            logger.error("Plan generation failed", error=str(e))
+            import traceback
+            logger.error(
+                "Plan generation failed",
+                session_id=session_id,
+                error=str(e),
+                error_type=type(e).__name__,
+                traceback=traceback.format_exc()[:500],
+            )
             # 기본 계획 반환
             return self._create_fallback_plan(intent)
 

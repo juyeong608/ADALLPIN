@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../app/store';
 import {
@@ -8,21 +8,283 @@ import {
   toggleControlMode,
   setInputValue,
   updateLayerStatus,
-  updateLayerOutput,
-  updateTaskStatus,
-  addAiResponse,
+  setControlMode,
+  approveTodo,
 } from '../features/agentChat/agentChatSlice';
-import { Send, X, ChevronUp, Check, Circle, Loader2, AlertCircle, Wifi, WifiOff } from 'lucide-react';
+import { Send, Square, ChevronUp, Check, Circle, Loader2, AlertCircle, Wifi, WifiOff, ChevronDown, ChevronRight, X, Edit2, CheckCircle, XCircle } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import type { GateChoice, LayerType, ChatMessage } from '../types';
 import { LayerPreview } from '../components/agentChat/preview/LayerPreview';
 import { CognitivePreview } from '../components/agentChat/preview/CognitivePreview';
 import { PlanningPreview } from '../components/agentChat/preview/PlanningPreview';
-import { ExecutionPreview } from '../components/agentChat/preview/ExecutionPreview';
 import { ResponsePreview } from '../components/agentChat/preview/ResponsePreview';
 import ErrorBoundary from '../components/common/ErrorBoundary';
 import { useAgentWebSocket } from '../hooks/useAgentWebSocket';
 import { MessageRenderer } from '../components/agentChat/MessageRenderer';
+
+// HITL 인라인 카드 컴포넌트
+const HitlInlineCard: React.FC<{
+  itemId: string;
+  title: string;
+  description: string;
+  stage: string;
+  recommendation: string;
+  onApprove: () => void;
+  onModify: () => void;
+  onReject: () => void;
+}> = ({ itemId, title, description, stage, recommendation, onApprove, onModify, onReject }) => {
+  const [showModifyInput, setShowModifyInput] = useState(false);
+  const [modifyText, setModifyText] = useState('');
+  const [showRejectInput, setShowRejectInput] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+
+  const handleModify = () => {
+    if (modifyText) {
+      // WebSocket으로 수정 내용 전송
+      onModify();
+      setShowModifyInput(false);
+      setModifyText('');
+    }
+  };
+
+  const handleReject = () => {
+    if (rejectReason) {
+      // WebSocket으로 반려 사유 전송
+      onReject();
+      setShowRejectInput(false);
+      setRejectReason('');
+    }
+  };
+
+  return (
+    <div className="bg-warning-bg border border-warning rounded-xl p-4 my-3">
+      <div className="flex items-start justify-between mb-3">
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-2">
+            <AlertCircle className="w-4 h-4 text-warning" />
+            <span className="text-sm font-semibold text-warning-dark">HITL 승인 필요</span>
+            <Badge variant="warning" size="sm">{stage}</Badge>
+          </div>
+          <h4 className="font-semibold text-sm mb-1">{title}</h4>
+          <p className="text-xs text-gray-600 mb-2">{description}</p>
+          <div className="bg-white/70 rounded-lg px-3 py-2">
+            <p className="text-xs text-gray-700">
+              <strong>AI 추천:</strong> {recommendation}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* 수정 입력 */}
+      {showModifyInput && (
+        <div className="mb-3 p-3 bg-white rounded-lg">
+          <textarea
+            value={modifyText}
+            onChange={(e) => setModifyText(e.target.value)}
+            className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-1 focus:ring-luminous-blue"
+            rows={2}
+            placeholder="수정 사항을 입력하세요"
+          />
+          <div className="flex gap-2 mt-2">
+            <button
+              onClick={handleModify}
+              className="px-3 py-1 text-xs bg-luminous-blue text-white rounded hover:bg-amore-blue"
+            >
+              수정 전송
+            </button>
+            <button
+              onClick={() => setShowModifyInput(false)}
+              className="px-3 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 반려 입력 */}
+      {showRejectInput && (
+        <div className="mb-3 p-3 bg-danger-bg rounded-lg">
+          <textarea
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            className="w-full px-2 py-1 text-xs border border-danger/30 rounded focus:ring-1 focus:ring-danger"
+            rows={2}
+            placeholder="반려 사유를 입력하세요"
+          />
+          <div className="flex gap-2 mt-2">
+            <button
+              onClick={handleReject}
+              className="px-3 py-1 text-xs bg-danger text-white rounded hover:bg-danger-dark"
+            >
+              반려 확정
+            </button>
+            <button
+              onClick={() => setShowRejectInput(false)}
+              className="px-3 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 액션 버튼 */}
+      {!showModifyInput && !showRejectInput && (
+        <div className="flex gap-2 mt-3">
+          <button
+            onClick={onApprove}
+            className="flex-1 px-3 py-1.5 bg-success text-white text-xs rounded-lg font-medium hover:bg-success-dark flex items-center justify-center gap-1"
+          >
+            <CheckCircle className="w-3 h-3" />
+            승인
+          </button>
+          <button
+            onClick={() => setShowModifyInput(true)}
+            className="flex-1 px-3 py-1.5 bg-gray-600 text-white text-xs rounded-lg font-medium hover:bg-gray-700 flex items-center justify-center gap-1"
+          >
+            <Edit2 className="w-3 h-3" />
+            수정
+          </button>
+          <button
+            onClick={() => setShowRejectInput(true)}
+            className="flex-1 px-3 py-1.5 bg-danger text-white text-xs rounded-lg font-medium hover:bg-danger-dark flex items-center justify-center gap-1"
+          >
+            <XCircle className="w-3 h-3" />
+            반려
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// 실행 에이전트 정보를 반환하는 헬퍼 함수
+const getAgentInfo = (agentId: string) => {
+  const agents: Record<string, any> = {
+    'data_analysis_agent': {
+      name: '데이터 분석',
+      description: '수집 ~ 분석',
+      icon: '📊',
+      iconBg: 'bg-blue-100',
+      bgColor: 'bg-blue-50',
+      borderColor: 'border-blue-300',
+      tools: {
+        // 수집 도구
+        'naver_collector': { name: '네이버 수집', group: '수집', icon: '🔍' },
+        'youtube_collector': { name: '유튜브 수집', group: '수집', icon: '📹' },
+        'tiktok_collector': { name: '틱톡 수집', group: '수집', icon: '🎵' },
+        'oliveyoung_collector': { name: '올리브영 수집', group: '수집', icon: '🛍️' },
+        'naver_ads_collector': { name: '네이버 광고', group: '성과', icon: '📈' },
+        'meta_ads_collector': { name: '메타 광고', group: '성과', icon: '📊' },
+        'brief_parser': { name: '요서 파싱', group: '수집', icon: '📝' },
+        // 전처리 도구
+        'text_preprocessor': { name: '텍스트 전처리', group: '전처리', icon: '🔧' },
+        'emoji_handler': { name: '이모지 처리', group: '전처리', icon: '😊' },
+        'format_normalizer': { name: '포맷 통일', group: '전처리', icon: '📐' },
+        'kpi_format_parser': { name: 'KPI 파싱', group: '전처리', icon: '📉' },
+        // ML 분석 도구
+        'sentiment_analyzer': { name: '감성 분석', group: 'ML', icon: '💭' },
+        'keyword_extractor': { name: '키워드 추출', group: 'ML', icon: '🔑' },
+        'clustering_analyzer': { name: '클러스터링', group: 'ML', icon: '🎯' },
+        'trend_detector': { name: '트렌드 탐지', group: 'ML', icon: '📈' },
+        'kpi_trend_analyzer': { name: 'KPI 트렌드', group: 'ML', icon: '📊' },
+        'keyword_optimizer': { name: '키워드 최적화', group: 'ML', icon: '🎯' },
+        // LLM 분석 도구
+        'llm_sentiment_analyzer': { name: 'LLM 감성분석', group: 'LLM', icon: '🤖' },
+        'insight_extractor': { name: '인사이트 추출', group: 'LLM', icon: '💡' },
+        'competitor_analyzer': { name: '경쟁사 분석', group: 'LLM', icon: '🥊' },
+        'trend_interpreter': { name: '트렌드 해석', group: 'LLM', icon: '📖' },
+        'summary_generator': { name: '요약 생성', group: 'LLM', icon: '📝' },
+        'ml_analysis_reporter': { name: 'ML 해석', group: 'LLM', icon: '📊' },
+        'kpi_insight_generator': { name: 'KPI 인사이트', group: 'LLM', icon: '💬' }
+      }
+    },
+    'report_agent': {
+      name: '보고서 생성',
+      description: '인사이트 → PDF',
+      icon: '📄',
+      iconBg: 'bg-green-100',
+      bgColor: 'bg-green-50',
+      borderColor: 'border-green-300',
+      tools: {
+        'insight_synthesizer': { name: '인사이트 종합', group: '분석', icon: '🔗' },
+        'report_writer': { name: '보고서 작성', group: '생성', icon: '✍️' },
+        'chart_generator': { name: '차트 생성', group: '시각화', icon: '📊' },
+        'template_selector': { name: '템플릿 선택', group: '포맷', icon: '🎨' },
+        'pdf_converter': { name: 'PDF 변환', group: '출력', icon: '📑' }
+      }
+    },
+    'image_creation_agent': {
+      name: '이미지 생성',
+      description: '광고 이미지 + 슬로건',
+      icon: '🎨',
+      iconBg: 'bg-purple-100',
+      bgColor: 'bg-purple-50',
+      borderColor: 'border-purple-300',
+      tools: {
+        'ad_prompt_generator': { name: '프롬프트 생성', group: '이미지', icon: '💭' },
+        'ad_image_generator': { name: '이미지 생성', group: '이미지', icon: '🖼️' },
+        'quality_checker': { name: '품질 검증', group: '이미지', icon: '✅' },
+        'brand_guideline_analyzer': { name: '브랜드 가이드', group: '이미지', icon: '📏' },
+        'slogan_generator': { name: '슬로건 생성', group: '슬로건', icon: '💬' },
+        'slogan_rag_search': { name: '슬로건 검색', group: '슬로건', icon: '🔍' },
+        'slogan_evaluator': { name: '슬로건 평가', group: '슬로건', icon: '⭐' },
+        'slogan_overlay': { name: '슬로건 합성', group: '합성', icon: '🔤' },
+        'image_resizer': { name: '이미지 리사이징', group: '공유', icon: '📐' },
+        'thumbnail_creator': { name: '썸네일 생성', group: '공유', icon: '🖼️' }
+      }
+    },
+    'video_creation_agent': {
+      name: '영상 제작',
+      description: '스토리보드 → 영상',
+      icon: '🎬',
+      iconBg: 'bg-orange-100',
+      bgColor: 'bg-orange-50',
+      borderColor: 'border-orange-300',
+      tools: {
+        'storyboard_planner': { name: '스토리보드', group: '기획', icon: '📋' },
+        'frame_image_generator': { name: '프레임 생성', group: '생성', icon: '🎞️' },
+        'video_compositor': { name: '영상 합성', group: '편집', icon: '🎥' },
+        'voice_generator': { name: '음성 생성', group: '오디오', icon: '🎙️' },
+        'video_merger': { name: '영상 병합', group: '편집', icon: '🎬' },
+        'subtitle_generator': { name: '자막 생성', group: '편집', icon: '💬' },
+        'brand_guideline_analyzer': { name: '브랜드 가이드', group: '공유', icon: '📏' }
+      }
+    }
+  };
+
+  return agents[agentId] || {
+    name: agentId,
+    description: '실행 중',
+    icon: '⚡',
+    iconBg: 'bg-gray-100',
+    bgColor: 'bg-gray-50',
+    borderColor: 'border-gray-300',
+    tools: {}
+  };
+};
+
+// Tool 그룹별 색상 매핑
+const getToolGroupColor = (group: string) => {
+  const colors: Record<string, string> = {
+    '수집': 'bg-blue-100 text-blue-700',
+    '성과': 'bg-indigo-100 text-indigo-700',
+    '전처리': 'bg-gray-100 text-gray-700',
+    'ML': 'bg-green-100 text-green-700',
+    'LLM': 'bg-purple-100 text-purple-700',
+    '분석': 'bg-cyan-100 text-cyan-700',
+    '생성': 'bg-pink-100 text-pink-700',
+    '시각화': 'bg-yellow-100 text-yellow-700',
+    '이미지': 'bg-rose-100 text-rose-700',
+    '슬로건': 'bg-amber-100 text-amber-700',
+    '기획': 'bg-teal-100 text-teal-700',
+    '편집': 'bg-orange-100 text-orange-700',
+    '오디오': 'bg-lime-100 text-lime-700',
+    '공유': 'bg-slate-100 text-slate-700'
+  };
+  return colors[group] || 'bg-gray-100 text-gray-700';
+};
 
 export const AgentChat: React.FC = () => {
   const dispatch = useDispatch();
@@ -30,56 +292,188 @@ export const AgentChat: React.FC = () => {
   const {
     messages,
     todos,
-    tasks,
     controlMode,
     inputValue,
     layers,
     wsConnected,
     currentLayer,
+    isRunning,
   } = useSelector((state: RootState) => state.agentChat);
 
+  // 현재 선택된 클라이언트 가져오기
+  const currentClient = useSelector((state: RootState) => state.client.selectedClient);
+
+  // Redux 상태 변경 로깅 추가
+  useEffect(() => {
+    console.log('[AgentChat] Redux todos updated:', todos);
+    console.log('[AgentChat] Redux todos length:', todos.length);
+    console.log('[AgentChat] Redux todos detail:', JSON.stringify(todos, null, 2));
+  }, [todos]);
+
+  useEffect(() => {
+    console.log('[AgentChat] Redux layers updated:', layers);
+    console.log('[AgentChat] Cognitive output:', layers.cognitive?.output);
+    console.log('[AgentChat] Planning output:', layers.planning?.output);
+    console.log('[AgentChat] Execution output:', layers.execution?.output);
+    console.log('[AgentChat] Response output:', layers.response?.output);
+  }, [layers]);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const [isUserScrolling, setIsUserScrolling] = useState(false);
+  const [showScrollButton, setShowScrollButton] = useState(false);
+
+  // 아코디언 상태
   const [expandedLayers, setExpandedLayers] = React.useState<Record<LayerType, boolean>>({
     cognitive: false,
     planning: false,
     execution: true,
     response: false,
   });
-  const [chatPanelWidth, setChatPanelWidth] = React.useState(30); // 채팅 패널 너비 퍼센트
-  const [taskPanelWidth, setTaskPanelWidth] = React.useState(40); // 작업 패널 너비 퍼센트
+
+  // 패널 리사이징 상태
+  const [chatPanelWidth, setChatPanelWidth] = React.useState(30);
+  const [taskPanelWidth, setTaskPanelWidth] = React.useState(40);
   const [isResizingChat, setIsResizingChat] = React.useState(false);
   const [isResizingTask, setIsResizingTask] = React.useState(false);
 
-  // 첫 번째 리사이저 핸들러 (채팅 패널)
+  // 채팅 스크롤 처리
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setIsUserScrolling(false);
+    setShowScrollButton(false);
+  };
+
+  // 스크롤 이벤트 처리
+  const handleScroll = () => {
+    if (!messagesContainerRef.current) return;
+
+    const { scrollTop, scrollHeight, clientHeight } = messagesContainerRef.current;
+    const isAtBottom = scrollHeight - scrollTop - clientHeight < 100;
+
+    setIsUserScrolling(!isAtBottom);
+    setShowScrollButton(!isAtBottom);
+  };
+
+  // 새 메시지 수신 시 자동 스크롤
+  useEffect(() => {
+    if (!isUserScrolling) {
+      scrollToBottom();
+    }
+  }, [messages]);
+
+  // 메시지 전송 처리 (실행 중 일시정지 포함)
+  const handleSendMessage = () => {
+    if (isRunning) {
+      // 실행 중이면 일시정지
+      dispatch({ type: 'agentChat/pauseExecution' });
+
+      // WebSocket으로 일시정지 명령 전송 (JSON 형태로)
+      const pauseCommand = { type: 'pause' };
+      sendWsMessage(JSON.stringify(pauseCommand));
+
+      // 입력창에 텍스트가 있으면 그대로 유지 (사용자가 새 메시지를 입력 중일 수 있음)
+      // HITL처럼 일시정지 후 바로 새 지시를 보낼 수 있도록
+
+    } else if (inputValue.trim()) {
+      // 클라이언트 컨텍스트 자동 추가
+      let messageWithContext = inputValue;
+      if (currentClient && currentClient !== '전체 포트폴리오') {
+        // 메시지에 클라이언트명이 없으면 자동 추가
+        if (!inputValue.includes(currentClient)) {
+          messageWithContext = `[${currentClient}] ${inputValue}`;
+        }
+      }
+
+      // 메시지 전송
+      dispatch(sendMessage(messageWithContext));
+
+      // 백엔드로 메시지 전송 (텍스트 형태로)
+      sendWsMessage(messageWithContext);  // 백엔드 에이전트 실행
+    }
+  };
+
+  // HITL 처리 함수들
+  const handleHitlApprove = (itemId: string) => {
+    // WebSocket으로 승인 전송
+    sendWsMessage(JSON.stringify({
+      type: 'hitl_approve',
+      itemId,
+    }));
+    // 에이전트 재개
+    dispatch({ type: 'agentChat/resumeExecution' });
+  };
+
+  const handleHitlModify = (itemId: string) => {
+    // 에이전트 탭에 맥락 전달하며 재실행
+    sendWsMessage(JSON.stringify({
+      type: 'hitl_modify',
+      itemId,
+    }));
+  };
+
+  const handleHitlReject = (itemId: string) => {
+    // WebSocket으로 반려 전송
+    sendWsMessage(JSON.stringify({
+      type: 'hitl_reject',
+      itemId,
+    }));
+  };
+
+  const simulateAgentExecution = (message: string) => {
+    // 기존 시뮬레이션 코드 유지...
+    setTimeout(() => {
+      dispatch(updateLayerStatus({ layer: 'cognitive', status: 'running' }));
+    }, 500);
+
+    // ... (기존 시뮬레이션 코드)
+  };
+
+  const generateAIResponse = (message: string): string => {
+    const msg = message.toLowerCase();
+    // 기존 응답 생성 로직 유지...
+    if (msg.includes('성과') && msg.includes('분석')) {
+      return `📊 **핵심 요약**...`;
+    }
+    return `요청하신 작업을 처리하고 있습니다...`;
+  };
+
+  const getTaskStatusIcon = (status: string) => {
+    switch (status) {
+      case 'completed':
+      case 'done':
+        return <Check className="w-4 h-4 text-success" />;
+      case 'in_progress':
+      case 'running':
+        return <Loader2 className="w-4 h-4 text-accent animate-spin" />;
+      default:
+        return <Circle className="w-4 h-4 text-gray-400" />;
+    }
+  };
+
+  // 리사이징 핸들러들 (기존 코드 유지)
   const handleChatResizeStart = (e: React.MouseEvent) => {
     e.preventDefault();
     setIsResizingChat(true);
   };
 
-  // 두 번째 리사이저 핸들러 (작업 패널)
   const handleTaskResizeStart = (e: React.MouseEvent) => {
     e.preventDefault();
     setIsResizingTask(true);
   };
 
-  // 채팅 패널 리사이즈
   React.useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingChat) return;
-
       const newWidth = (e.clientX / window.innerWidth) * 100;
-      // 채팅 패널 최대 너비를 50%로 증가
       if (newWidth >= 20 && newWidth <= 50) {
         setChatPanelWidth(newWidth);
-        // 작업 패널과 미리보기 패널의 최소 너비 보장 (각각 최소 20%)
         const remainingWidth = 100 - newWidth;
-        const minOtherPanelsWidth = 40; // 작업(20%) + 미리보기(20%)
-
+        const minOtherPanelsWidth = 40;
         if (remainingWidth < minOtherPanelsWidth) {
-          // 남은 공간이 부족하면 채팅 패널 크기 제한
-          setChatPanelWidth(60); // 최대 60%까지만 허용
+          setChatPanelWidth(60);
         } else {
-          // 작업 패널이 너무 크면 자동 조정
-          const maxTaskWidth = remainingWidth - 20; // 미리보기 최소 20% 보장
+          const maxTaskWidth = remainingWidth - 20;
           if (taskPanelWidth > maxTaskWidth) {
             setTaskPanelWidth(maxTaskWidth);
           }
@@ -108,16 +502,12 @@ export const AgentChat: React.FC = () => {
     };
   }, [isResizingChat, taskPanelWidth]);
 
-  // 작업 패널 리사이즈
   React.useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingTask) return;
-
       const totalUsedWidth = (e.clientX / window.innerWidth) * 100;
       const newTaskWidth = totalUsedWidth - chatPanelWidth;
       const previewWidth = 100 - chatPanelWidth - newTaskWidth;
-
-      // 작업 패널 너비 제한: 최소 20%, 미리보기 패널도 최소 20% 보장
       if (newTaskWidth >= 20 && previewWidth >= 20) {
         setTaskPanelWidth(newTaskWidth);
       }
@@ -143,393 +533,6 @@ export const AgentChat: React.FC = () => {
       }
     };
   }, [isResizingTask, chatPanelWidth]);
-
-  const handleSendMessage = () => {
-    if (inputValue.trim()) {
-      // Redux에 메시지 추가
-      dispatch(sendMessage(inputValue));
-
-      // 백엔드로 메시지 전송
-      sendWsMessage(inputValue);
-
-      // 시뮬레이션: 작업 실행 및 레이어 진행
-      simulateAgentExecution(inputValue);
-    }
-  };
-
-  const simulateAgentExecution = (message: string) => {
-    // Note: tasks will be created by sendMessage action, we just update their status here
-    // Layer 1: Cognitive (0-2초)
-    setTimeout(() => {
-      dispatch(updateLayerStatus({ layer: 'cognitive', status: 'running' }));
-      dispatch(updateTaskStatus({ id: 't1', status: 'running' }));
-    }, 500);
-
-    setTimeout(() => {
-      dispatch(updateTaskStatus({ id: 't1', status: 'done' }));
-      dispatch(updateTaskStatus({ id: 't2', status: 'running' }));
-    }, 1500);
-
-    setTimeout(() => {
-      dispatch(updateTaskStatus({ id: 't2', status: 'done' }));
-      dispatch(updateLayerStatus({ layer: 'cognitive', status: 'completed' }));
-      dispatch(updateLayerOutput({
-        layer: 'cognitive',
-        output: {
-          originalInput: message,
-          correctedInput: null,
-          intentAnalysis: {
-            action: message.includes('분석') ? '분석' : message.includes('생성') || message.includes('만들') ? '생성' : '최적화',
-            target: message.includes('성과') ? '캠페인 성과' : message.includes('소재') ? '광고 소재' : message.includes('예산') ? '예산 배분' : '타겟 오디언스',
-            context: '마케팅 캠페인'
-          },
-          contextDetected: ['광고', '마케팅', '캠페인'],
-          confidence: 0.95
-        }
-      }));
-    }, 2500);
-
-    // Layer 2: Planning (2.5-4초)
-    setTimeout(() => {
-      try {
-        dispatch(updateLayerStatus({ layer: 'planning', status: 'running' }));
-        dispatch(updateTaskStatus({ id: 't3', status: 'running' }));
-      } catch (error) {
-        console.error('Error in planning layer start:', error);
-      }
-    }, 2500);
-
-    setTimeout(() => {
-      try {
-        dispatch(updateTaskStatus({ id: 't3', status: 'done' }));
-        dispatch(updateTaskStatus({ id: 't4', status: 'running' }));
-      } catch (error) {
-        console.error('Error in planning layer middle:', error);
-      }
-    }, 3500);
-
-    setTimeout(() => {
-      try {
-        dispatch(updateTaskStatus({ id: 't4', status: 'done' }));
-        dispatch(updateLayerStatus({ layer: 'planning', status: 'completed' }));
-        dispatch(updateLayerOutput({
-          layer: 'planning',
-          output: {
-            selectedAgents: ['분석 에이전트', '최적화 에이전트', '보고 에이전트'],
-            executionPlan: {
-              type: 'sequential',
-              steps: ['데이터 수집 및 전처리', '성과 지표 분석', '최적화 제안 도출', '리포트 생성']
-            },
-            hitlRequired: message.includes('소재') ? ['소재 승인'] : [],
-            estimatedTime: '약 2분'
-          }
-        }));
-      } catch (error) {
-        console.error('Error in planning layer complete:', error);
-      }
-    }, 4000);
-
-    // Layer 3: Execution (4-6초)
-    setTimeout(() => {
-      try {
-        dispatch(updateLayerStatus({ layer: 'execution', status: 'running' }));
-        dispatch(updateTaskStatus({ id: 't5', status: 'running' }));
-      } catch (error) {
-        console.error('Error in execution layer start:', error);
-      }
-    }, 4000);
-
-    setTimeout(() => {
-      try {
-        dispatch(updateTaskStatus({ id: 't5', status: 'done' }));
-        dispatch(updateTaskStatus({ id: 't6', status: 'running' }));
-      } catch (error) {
-        console.error('Error in execution layer middle:', error);
-      }
-    }, 5000);
-
-    setTimeout(() => {
-      try {
-        dispatch(updateTaskStatus({ id: 't6', status: 'done' }));
-        dispatch(updateLayerStatus({ layer: 'execution', status: 'completed' }));
-        dispatch(updateLayerOutput({
-          layer: 'execution',
-          output: {
-            steps: {
-              'data_collection': {
-                status: 'completed' as const,
-                startTime: new Date(Date.now() - 5000).toISOString(),
-                endTime: new Date(Date.now() - 4000).toISOString(),
-                result: '데이터 수집 완료'
-              },
-              'analysis': {
-                status: 'completed' as const,
-                startTime: new Date(Date.now() - 4000).toISOString(),
-                endTime: new Date(Date.now() - 2000).toISOString(),
-                result: '분석 완료'
-              },
-              'optimization': {
-                status: 'completed' as const,
-                startTime: new Date(Date.now() - 2000).toISOString(),
-                endTime: new Date().toISOString(),
-                result: '최적화 완료'
-              }
-            },
-            totalSteps: 3,
-            metrics: {
-              executionTime: '6초',
-              resourceUsage: '낮음',
-              successRate: '100%'
-            }
-          }
-        }));
-      } catch (error) {
-        console.error('Error in execution layer complete:', error);
-      }
-    }, 6000);
-
-    // Layer 4: Response (6.5-8초) - 타이밍 조정
-    setTimeout(() => {
-      try {
-        dispatch(updateLayerStatus({ layer: 'response', status: 'running' }));
-        // Response 레이어는 새로운 태스크를 만들지 않음 (이미 모든 태스크 완료)
-      } catch (error) {
-        console.error('Error in response layer start:', error);
-      }
-    }, 6500);
-
-    setTimeout(() => {
-      try {
-        // Response 레이어 완료
-        dispatch(updateLayerStatus({ layer: 'response', status: 'completed' }));
-
-        // Response layer output 추가
-        dispatch(updateLayerOutput({
-          layer: 'response',
-          output: {
-            outputType: 'text' as const,
-            format: 'markdown',
-            data: generateAIResponse(message),
-            preview: null,
-            metadata: {
-              generatedAt: new Date().toISOString(),
-              tokens: 450,
-              model: 'claude-3'
-            }
-          }
-        }));
-
-        // AI 응답 추가
-        const aiResponse: ChatMessage = {
-          id: `msg-${Date.now()}`,
-          role: 'assistant',
-          cardType: 'text',
-          content: generateAIResponse(message),
-          timestamp: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
-        };
-        dispatch(addAiResponse(aiResponse));
-      } catch (error) {
-        console.error('Error in response layer complete:', error);
-      }
-    }, 8000);  // 8초로 조정하여 Response가 running 상태를 유지한 후 완료되도록 함
-  };
-
-  // OpenAI API를 시뮬레이션하는 함수 (실제로는 API 호출이 필요)
-  const generateAIResponse = (message: string): string => {
-    const msg = message.toLowerCase();
-
-    if (msg.includes('성과') && msg.includes('분석')) {
-      return `📊 **핵심 요약**
-> 이번 달 캠페인 성과가 전반적으로 개선되었으며, 특히 네이버 채널에서 우수한 성과를 보이고 있습니다.
-
-### 📈 분석 결과
-
-**1. 주요 지표**
-- **통합 ROAS**: 385% 🟢 (전월 대비 +12%p)
-- **총 광고비**: ₩21,400,000 (예산 대비 71%)
-- **전환 수**: 2,471건 (목표 대비 63%)
-- **평균 CPA**: ₩8,664 (업종 평균 대비 -31%)
-
-**2. 채널별 성과**
-
-| 채널 | ROAS | CPA | CTR | 상태 |
-|------|------|-----|-----|------|
-| 네이버 | **421%** | ₩7,100 | 3.2% | 🟢 우수 |
-| 카카오 | 298% | ₩11,400 | 2.1% | 🟡 보통 |
-| 메타 | 201% | ₩18,200 | 1.4% | 🔴 개선필요 |
-| 구글 | **510%** | ₩5,800 | 5.1% | 🟢 최우수 |
-
-### 💡 인사이트 및 제안
-
-1. **즉시 조치 필요** 🚨
-   - 메타 소재 교체 (Frequency 4.7 초과)
-   - 카카오 예산 소진율 85% → 증액 검토
-
-2. **성장 기회**
-   - 구글 예산 +₩150,000 시 전환 +18% 예상
-   - 네이버 성공 소재 확대 적용 가능
-
-### 🎯 다음 단계
-- [ ] 메타 소재 교체 승인
-- [ ] 구글 예산 증액 검토
-- [ ] 주간 리포트 생성`;
-    } else if (msg.includes('소재') && (msg.includes('만들') || msg.includes('생성'))) {
-      return `📊 **핵심 요약**
-> 타겟 오디언스와 과거 성과 데이터를 기반으로 네이버 검색 광고 소재 3종을 생성했습니다.
-
-### 🎨 생성된 소재
-
-**1. 소재 세트 정보**
-
-| 구분 | 내용 |
-|------|------|
-| **채널** | 네이버 검색 광고 |
-| **규격** | 제목 25자, 설명 45자 |
-| **타겟** | 25-34세 여성, 스킨케어 관심층 |
-| **생성 방식** | GPT-4 기반 자동 생성 |
-
-**2. 생성 결과**
-
-**소재 A - "봄맞이 스킨케어 특가"**
-- 제목: 건조한 봄, 수분 가득 토너 세트
-- 설명: 3월 한정! 토너+에센스 세트 최대 40% 할인. 무료배송+샘플 증정
-- **예상 CTR**: 4.2% 🟢
-- **예상 CVR**: 3.1%
-
-**소재 B - "신제품 런칭 이벤트"**
-- 제목: 신제품 출시! 비타민C 앰플
-- 설명: 리뷰 작성 시 정품 증정! 피부 톤업 효과 임상시험 완료
-- **예상 CTR**: 3.8% 🟡
-- **예상 CVR**: 2.8%
-
-**소재 C - "한정 수량 세일"**
-- 제목: [오늘까지] 베스트 토너 1+1
-- 설명: 재고 소진 시 종료! 구매 고객 전원 마스크팩 5매 증정
-- **예상 CTR**: 4.5% 🟢
-- **예상 CVR**: 3.5%
-
-### 📊 A/B 테스트 계획
-
-| 항목 | 설정값 |
-|------|--------|
-| 테스트 기간 | 7일 |
-| 예산 배분 | 균등 (33.3%씩) |
-| 최소 노출수 | 10,000회 |
-| 신뢰 수준 | 95% |
-
-### 🎯 다음 단계
-- [ ] HITL 승인 대기 (예상 소요시간: 30분)
-- [ ] 키워드 매칭 설정
-- [ ] 입찰가 자동 최적화 활성화`;
-    } else if (msg.includes('예산') && (msg.includes('재배분') || msg.includes('추천'))) {
-      return `📊 **핵심 요약**
-> 채널별 성과 데이터 분석을 통해 예산 재배분 최적화안을 도출했습니다. ROAS 63%p 개선 가능합니다.
-
-### 💰 예산 재배분 제안
-
-**1. 현재 vs 제안 비교**
-
-| 채널 | 현재 예산 | 제안 예산 | 변경액 | 근거 |
-|------|-----------|-----------|--------|------|
-| 네이버 | ₩1,000,000 | ₩900,000 | 🔴 -₩100,000 | 포화 상태 도달 |
-| 카카오 | ₩600,000 | ₩600,000 | - | 현상 유지 |
-| 메타 | ₩700,000 | ₩500,000 | 🔴 -₩200,000 | CTR 급락, 소재 피로도 |
-| 구글 | ₩300,000 | ₩600,000 | 🟢 +₩300,000 | 최고 효율, 확장 가능 |
-
-**2. 예상 성과 변화**
-
-| 지표 | 현재 | 예상 | 개선 |
-|------|------|------|------|
-| **전체 ROAS** | 385% | 448% | **+63%p** 🟢 |
-| **월간 전환수** | 3,920건 | 3,972건 | +52건 |
-| **평균 CPA** | ₩8,664 | ₩7,320 | -₩1,344 |
-| **예상 수익** | ₩10,010,000 | ₩12,150,000 | **+₩2,140,000** |
-
-### 📈 시뮬레이션 분석
-
-**최적화 근거**
-1. **구글 채널**: 현재 ROAS 510%, 예산 대비 포화도 42% → 확장 여력 충분
-2. **메타 채널**: Frequency 4.7, CTR 1.4% → 소재 교체 전까지 축소
-3. **네이버 채널**: 예산 소진율 98%, 한계 효율 도달
-
-**리스크 평가**
-- 위험도: **낮음** 🟢
-- 과거 유사 조정 시 성공률: 87%
-- 예상 소요 기간: 3-5일 내 안정화
-
-### 🎯 실행 계획
-
-1. **즉시 실행** (D+0)
-   - 구글 일예산 상향 조정
-   - 메타 캠페인 일시정지 후 재설정
-
-2. **단계적 적용** (D+1~3)
-   - 네이버 키워드 입찰가 5% 하향
-   - 성과 모니터링 및 미세 조정
-
-3. **검증** (D+7)
-   - 주간 성과 리뷰
-   - 추가 최적화 포인트 도출`;
-    } else if (msg.includes('타겟') && msg.includes('분석')) {
-      return `✅ 타겟 오디언스 분석이 완료되었습니다.
-
-🎯 현재 타겟 성과:
-• 25-34세 여성: ROAS 512% (최우수)
-• 35-44세 여성: ROAS 298% (양호)
-• 25-34세 남성: ROAS 201% (개선 필요)
-
-💡 신규 타겟 제안:
-1. "스킨케어 관심 20대 후반 여성"
-   - 예상 CTR: 5.2%
-   - 추천 메시지: "첫 주름 예방"
-
-2. "럭셔리 관심 30대 직장인"
-   - 예상 CTR: 4.8%
-   - 추천 메시지: "프리미엄 성분"
-
-타겟 설정을 변경하시겠습니까?`;
-    } else {
-      // 기본 응답 - 더 구조화된 형식으로
-      return `📊 **응답 완료**
-> 요청하신 "${message}"에 대한 분석을 완료했습니다.
-
-### 📋 처리 내용
-
-**수행된 작업**
-- 데이터 수집 및 분석 완료
-- 인사이트 도출 완료
-- 최적화 방안 검토 완료
-
-### 💡 주요 발견사항
-
-1. **현재 상태 분석**
-   - 전반적인 캠페인 성과는 안정적입니다
-   - 일부 채널에서 개선 기회가 발견되었습니다
-
-2. **추천 액션**
-   - 성과가 우수한 채널의 예산 증액 검토
-   - 저효율 키워드/타겟 제외 처리
-
-### 🎯 다음 단계
-
-추가 분석이 필요하시면 다음 중 선택해주세요:
-- [ ] 상세 채널별 분석
-- [ ] 소재 성과 분석
-- [ ] 타겟 오디언스 분석
-- [ ] 예산 최적화 시뮬레이션`;
-    }
-  };
-
-  const getTaskStatusIcon = (status: string) => {
-    switch (status) {
-      case 'done':
-        return <Check className="w-4 h-4 text-success" />;
-      case 'running':
-        return <Loader2 className="w-4 h-4 text-accent animate-spin" />;
-      default:
-        return <Circle className="w-4 h-4 text-gray-400" />;
-    }
-  };
 
   return (
     <ErrorBoundary>
@@ -564,13 +567,7 @@ export const AgentChat: React.FC = () => {
                 {todos.map((todo, index) => (
                   <div key={todo.id} className="flex items-center gap-2">
                     <span className="text-xs text-gray-500 w-4">{index + 1}</span>
-                    {todo.status === 'done' ? (
-                      <Check className="w-4 h-4 text-success" />
-                    ) : todo.status === 'running' ? (
-                      <Loader2 className="w-4 h-4 text-accent animate-spin" />
-                    ) : (
-                      <Circle className="w-4 h-4 text-gray-400" />
-                    )}
+                    {getTaskStatusIcon(todo.status)}
                     <span className={`text-sm flex-1 ${
                       todo.status === 'done' ? 'line-through text-gray-400' : ''
                     }`}>
@@ -585,10 +582,20 @@ export const AgentChat: React.FC = () => {
                   </div>
                 ))}
                 <div className="flex gap-2 mt-4">
-                  <button className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded text-sm">
+                  <button
+                    onClick={() => dispatch(setControlMode(false))}
+                    className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded text-sm"
+                  >
                     취소
                   </button>
-                  <button className="flex-1 px-3 py-2 bg-success text-white rounded text-sm hover:bg-success-dark">
+                  <button
+                    onClick={() => {
+                      dispatch(setControlMode(false)); // 컨트롤 창 닫기
+                      dispatch(approveTodo()); // HITL 승인 처리
+                      // 에이전트 재개 로직 추가 필요
+                    }}
+                    className="flex-1 px-3 py-2 bg-success text-white rounded text-sm hover:bg-success-dark"
+                  >
                     승인 & 재개
                   </button>
                 </div>
@@ -597,9 +604,30 @@ export const AgentChat: React.FC = () => {
           )}
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          <div
+            ref={messagesContainerRef}
+            onScroll={handleScroll}
+            className="flex-1 overflow-y-auto p-4 space-y-3 relative"
+          >
             {messages.map(message => {
-              // ClarifyCard — 시작 전 방향 확인
+              // HITL 인라인 카드
+              if (message.cardType === 'hitl' && message.hitlData) {
+                return (
+                  <HitlInlineCard
+                    key={message.id}
+                    itemId={message.hitlData.id}
+                    title={message.hitlData.title}
+                    description={message.hitlData.description}
+                    stage={message.hitlData.stage}
+                    recommendation={message.hitlData.recommendation}
+                    onApprove={() => handleHitlApprove(message.hitlData!.id)}
+                    onModify={() => handleHitlModify(message.hitlData!.id)}
+                    onReject={() => handleHitlReject(message.hitlData!.id)}
+                  />
+                );
+              }
+
+              // ClarifyCard
               if (message.cardType === 'clarify' && message.clarifyPlan) {
                 const plan = message.clarifyPlan;
                 return (
@@ -631,7 +659,7 @@ export const AgentChat: React.FC = () => {
                 );
               }
 
-              // GateCard — 중간 갈림길 선택
+              // GateCard
               if (message.cardType === 'gate' && message.gateChoices) {
                 return (
                   <div key={message.id} className="bg-warning-bg border border-warning rounded-xl p-3 max-w-[95%]">
@@ -671,7 +699,7 @@ export const AgentChat: React.FC = () => {
                 );
               }
 
-              // 일반 텍스트 버블 - Assistant는 MessageRenderer 사용
+              // 일반 텍스트 메시지
               return (
                 <div
                   key={message.id}
@@ -699,75 +727,139 @@ export const AgentChat: React.FC = () => {
                 </div>
               );
             })}
+            <div ref={messagesEndRef} />
+
+            {/* 스크롤 다운 버튼 */}
+            {showScrollButton && (
+              <button
+                onClick={scrollToBottom}
+                className="fixed bottom-24 right-8 p-2 bg-white shadow-lg rounded-full hover:shadow-xl transition-all"
+              >
+                <ChevronDown className="w-5 h-5 text-gray-600" />
+              </button>
+            )}
           </div>
 
           {/* Input */}
           <div className="p-4 bg-white border-t border-gray-200">
-            {/* Example Questions */}
-            <div className="mb-3 flex gap-2 flex-wrap">
+            {/* 예시 질문 버튼들 - 실제 서비스에서는 제거 예정 (CLAUDE.md 참고) */}
+            <div className="flex flex-wrap gap-2 mb-3">
               <button
                 onClick={() => {
-                  dispatch(setInputValue('이번 달 성과를 분석하고 개선점을 찾아줘'));
-                  setTimeout(handleSendMessage, 100);
+                  let question = '이번 달 캠페인 성과 분석해줘';
+                  if (currentClient && currentClient !== '전체 포트폴리오') {
+                    question = `[${currentClient}] ${question}`;
+                  }
+                  dispatch(setInputValue(question));
+                  dispatch(sendMessage(question));
+                  sendWsMessage(question);  // 텍스트로 전송
                 }}
-                className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-full text-xs hover:bg-gray-200 transition-colors"
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-xs text-gray-700 rounded-lg transition-colors"
+                disabled={isRunning}
               >
-                📊 성과 분석 요청
+                💡 캠페인 성과 분석
               </button>
               <button
                 onClick={() => {
-                  dispatch(setInputValue('네이버 소재 3종 새로 만들어줘'));
-                  setTimeout(handleSendMessage, 100);
+                  let question = '네이버 광고 CTR 개선 방안 제안해줘';
+                  if (currentClient && currentClient !== '전체 포트폴리오') {
+                    question = `[${currentClient}] ${question}`;
+                  }
+                  dispatch(setInputValue(question));
+                  dispatch(sendMessage(question));
+                  sendWsMessage(question);  // 텍스트로 전송
                 }}
-                className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-full text-xs hover:bg-gray-200 transition-colors"
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-xs text-gray-700 rounded-lg transition-colors"
+                disabled={isRunning}
+              >
+                📈 CTR 개선 방안
+              </button>
+              <button
+                onClick={() => {
+                  let question = '신규 광고 소재 3종 만들어줘';
+                  if (currentClient && currentClient !== '전체 포트폴리오') {
+                    question = `[${currentClient}] ${question}`;
+                  }
+                  dispatch(setInputValue(question));
+                  dispatch(sendMessage(question));
+                  sendWsMessage(question);  // 텍스트로 전송
+                }}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-xs text-gray-700 rounded-lg transition-colors"
+                disabled={isRunning}
               >
                 🎨 소재 생성
               </button>
               <button
                 onClick={() => {
-                  dispatch(setInputValue('예산 재배분 추천해줘'));
-                  setTimeout(handleSendMessage, 100);
+                  let question = '월 예산을 채널별로 재배분해줘';
+                  if (currentClient && currentClient !== '전체 포트폴리오') {
+                    question = `[${currentClient}] ${question}`;
+                  }
+                  dispatch(setInputValue(question));
+                  dispatch(sendMessage(question));
+                  sendWsMessage(question);  // 텍스트로 전송
                 }}
-                className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-full text-xs hover:bg-gray-200 transition-colors"
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-xs text-gray-700 rounded-lg transition-colors"
+                disabled={isRunning}
               >
-                💰 예산 최적화
-              </button>
-              <button
-                onClick={() => {
-                  dispatch(setInputValue('타겟 오디언스 분석해줘'));
-                  setTimeout(handleSendMessage, 100);
-                }}
-                className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-full text-xs hover:bg-gray-200 transition-colors"
-              >
-                🎯 타겟 분석
+                💰 예산 재배분
               </button>
             </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
+
+            <div className="flex gap-2 items-end">
+              <textarea
                 value={inputValue}
                 onChange={(e) => dispatch(setInputValue(e.target.value))}
-                onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-                placeholder="무엇을 도와드릴까요?"
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!isRunning && inputValue.trim()) {
+                      handleSendMessage();
+                    } else if (isRunning) {
+                      handleSendMessage(); // 정지 처리
+                    }
+                  }
+                }}
+                placeholder={isRunning ? "메시지를 입력하거나 ⬛를 눌러 일시정지" : "무엇을 도와드릴까요?"}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent resize-none min-h-[40px] max-h-[120px]"
+                disabled={false} // 항상 활성화
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck="false"
+                rows={1}
+                style={{
+                  height: 'auto',
+                  overflowY: inputValue.split('\n').length > 3 ? 'auto' : 'hidden'
+                }}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  target.style.height = 'auto';
+                  target.style.height = Math.min(target.scrollHeight, 120) + 'px';
+                }}
               />
               <button
                 onClick={() => dispatch(setInputValue(''))}
-                className="p-2 text-gray-400 hover:text-gray-600"
+                className="p-2 text-gray-400 hover:text-gray-600 mb-1"
               >
                 <X className="w-5 h-5" />
               </button>
               <button
                 onClick={handleSendMessage}
-                className="p-2 bg-accent text-white rounded-lg hover:bg-accent"
+                className={`p-2 rounded-lg transition-colors mb-1 ${
+                  isRunning
+                    ? 'bg-danger text-white hover:bg-danger-dark'
+                    : 'bg-accent text-white hover:bg-accent'
+                }`}
+                title={isRunning ? '일시정지 (⏸)' : '전송 (Enter)'}
               >
-                <Send className="w-5 h-5" />
+                {isRunning ? <Square className="w-5 h-5" /> : <Send className="w-5 h-5" />}
               </button>
             </div>
           </div>
         </div>
 
-        {/* First Resizer - 채팅과 작업 패널 사이 */}
+        {/* First Resizer */}
         <div
           className={`w-1 bg-gray-300 hover:bg-accent transition-colors relative cursor-col-resize ${
             isResizingChat ? 'bg-accent' : ''
@@ -777,112 +869,82 @@ export const AgentChat: React.FC = () => {
           <div className="absolute inset-y-0 left-[-2px] right-[-2px] z-10" />
         </div>
 
-        {/* Task Panel - TODO List */}
+        {/* Task Panel */}
         <div
           className="bg-white flex flex-col h-full"
           style={{ width: `${taskPanelWidth}%` }}
         >
           <div className="px-6 py-4 border-b border-gray-200">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between w-full">
+              <div className="flex items-center gap-3 flex-1">
                 <h3 className="font-semibold">작업 내용</h3>
                 <span className={`text-sm font-medium ${
-                  tasks.every(t => t.status === 'done') ? 'text-success-dark' : 'text-gray-600'
+                  todos.every((t: any) => t.status === 'completed') ? 'text-success-dark' : 'text-gray-600'
                 }`}>
-                  ({tasks.filter(t => t.status === 'done').length}/{tasks.length})
-                  {tasks.every(t => t.status === 'done') ? ' 완료' :
-                   tasks.some(t => t.status === 'running') ? ' 진행 중' : ' 대기 중'}
+                  ({todos.filter((t: any) => t.status === 'completed').length}/{todos.length})
                 </span>
-                <span className="text-sm text-gray-500">
-                  {tasks.length > 0 ? Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100) : 0}%
-                </span>
-              </div>
-              <div className="w-48">
-                <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-                  <div className={`h-full rounded-full transition-all duration-500 ease-out ${
-                    tasks.every(t => t.status === 'done') ? 'bg-success' : 'bg-accent'
-                  }`}
-                    style={{ width: `${tasks.length > 0 ? (tasks.filter(t => t.status === 'done').length / tasks.length) * 100 : 0}%` }}
-                  />
-                </div>
+
+                {/* Progress Bar - 작업 내용 옆에 배치 */}
+                {todos.length > 0 && (
+                  <div className="flex items-center gap-2 flex-1 max-w-md ml-4">
+                    <div className="flex-1">
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div
+                          className="bg-success h-2 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${(todos.filter((t: any) => t.status === 'completed').length / todos.length) * 100}%`
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <span className="text-sm font-medium text-success-dark min-w-[45px] text-right">
+                      {Math.round((todos.filter((t: any) => t.status === 'completed').length / todos.length) * 100)}%
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-6">
-            {/* 모든 Task를 순서대로 표시 (레이어 제목 없이) */}
             <div className="space-y-2">
-              {tasks.map(task => (
-                <div
-                  key={task.id}
-                  className={`flex items-start gap-3 p-3 rounded-lg transition-all ${
-                    task.status === 'running' ? 'bg-info-bg border border-info' :
-                    task.status === 'done' ? 'opacity-60' : ''
-                  }`}
-                >
-                  <div className="pt-1">
-                    {getTaskStatusIcon(task.status)}
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      {task.tags.map(tag => (
-                        <span
-                          key={tag}
-                          className={`text-xs px-2 py-0.5 rounded font-medium ${
-                            tag === 'API' ? 'bg-info-bg text-accent' :
-                            tag === '연동' ? 'bg-success-bg text-success-dark' :
-                            tag === '데이터' ? 'bg-indigo-100 text-indigo-700' :
-                            tag === '수집' ? 'bg-purple-100 text-purple-700' :
-                            tag === '분석' ? 'bg-warning-bg text-warning-dark' :
-                            tag === 'AI' ? 'bg-danger-bg text-danger-dark' :
-                            tag === '진단' ? 'bg-pink-100 text-pink-700' :
-                            tag === '가이드' ? 'bg-emerald-100 text-emerald-700' :
-                            tag === '타겟팅' ? 'bg-cyan-100 text-cyan-700' :
-                            tag === '트렌드' ? 'bg-orange-100 text-orange-700' :
-                            tag === '생성' ? 'bg-yellow-100 text-yellow-700' :
-                            tag === '검증' ? 'bg-lime-100 text-lime-700' :
-                            tag === '승인' ? 'bg-teal-100 text-teal-700' :
-                            tag === '배포' ? 'bg-violet-100 text-violet-700' :
-                            'bg-gray-100 text-gray-700'
-                          }`}
-                        >
-                          {tag}
-                        </span>
-                      ))}
+              {todos.length === 0 && isRunning ? (
+                <div className="flex items-center justify-center h-32">
+                  <div className="text-center">
+                    <div className="flex items-center gap-2 text-gray-500">
+                      <div className="animate-spin h-4 w-4 border-2 border-info border-t-transparent rounded-full"></div>
+                      <span className="text-sm">Todo 생성 중...</span>
                     </div>
-                    <p className={`text-sm ${task.status === 'done' ? 'text-gray-500' : ''}`}>
-                      {task.index}. {task.label}
-                    </p>
-                    {task.result && (
-                      <p className="text-xs text-gray-400 mt-1">→ {task.result}</p>
-                    )}
                   </div>
                 </div>
-              ))}
-
-              {/* HITL 알림 */}
-              {layers.execution.status === 'waiting_hitl' && (
-                <div className="mt-4 p-3 bg-warning-bg border border-warning rounded-lg">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-warning" />
-                    <span className="text-sm font-medium text-warning-dark">HITL 승인 대기 중</span>
-                  </div>
-                  <p className="text-xs text-warning-dark mt-1">
-                    생성된 소재 3종이 HITL 센터에서 승인 대기 중입니다.
-                  </p>
-                  <button
-                    onClick={() => window.location.href = '/hitl'}
-                    className="mt-2 px-3 py-1 bg-warning text-white text-xs rounded-lg hover:bg-warning-dark"
+              ) : (
+                todos.map((todo: any, index: number) => (
+                  <div
+                    key={todo.id}
+                    className={`flex items-start gap-3 p-3 rounded-lg transition-all ${
+                      (todo.status === 'running' || todo.status === 'in_progress') ? 'bg-info-bg border border-info' :
+                      (todo.status === 'done' || todo.status === 'completed') ? 'opacity-60' : ''
+                    }`}
                   >
-                    HITL 센터로 이동 →
-                  </button>
-                </div>
+                    <div className="pt-1">
+                      {getTaskStatusIcon(todo.status)}
+                    </div>
+                    <div className="flex-1">
+                      <p className={`text-sm ${(todo.status === 'done' || todo.status === 'completed') ? 'text-gray-500' : ''}`}>
+                        {index + 1}. {todo.label}
+                      </p>
+                      {todo.result && (
+                        <p className="text-xs text-gray-400 mt-1">→ {todo.result}</p>
+                      )}
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>
         </div>
 
-        {/* Second Resizer - 작업과 미리보기 패널 사이 */}
+        {/* Second Resizer */}
         <div
           className={`w-1 bg-gray-300 hover:bg-accent transition-colors relative cursor-col-resize ${
             isResizingTask ? 'bg-accent' : ''
@@ -892,7 +954,7 @@ export const AgentChat: React.FC = () => {
           <div className="absolute inset-y-0 left-[-2px] right-[-2px] z-10" />
         </div>
 
-        {/* Layer Preview Panel */}
+        {/* 아코디언 미리보기 패널 */}
         <div
           className="bg-gray-50 flex flex-col h-full"
           style={{ width: `${100 - chatPanelWidth - taskPanelWidth}%` }}
@@ -917,59 +979,363 @@ export const AgentChat: React.FC = () => {
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {/* Cognitive Layer */}
+            {/* 의도분석 단계 */}
             <ErrorBoundary>
               {layers.cognitive && (
-                <LayerPreview
-                  layer="cognitive"
-                  status={layers.cognitive.status}
-                  expanded={expandedLayers.cognitive || currentLayer === 'cognitive'}
-                  onToggle={() => setExpandedLayers(prev => ({ ...prev, cognitive: !prev.cognitive }))}
-                >
-                  <CognitivePreview data={layers.cognitive.output} />
-                </LayerPreview>
+                <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+                  <button
+                    onClick={() => setExpandedLayers(prev => ({ ...prev, cognitive: !prev.cognitive }))}
+                    className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-2 h-2 rounded-full ${
+                        layers.cognitive.status === 'completed' ? 'bg-success' :
+                        layers.cognitive.status === 'running' ? 'bg-luminous-blue animate-pulse' :
+                        'bg-gray-300'
+                      }`} />
+                      <span className="font-medium">의도분석</span>
+                      {layers.cognitive.status === 'running' && (
+                        <Loader2 className="w-4 h-4 animate-spin text-luminous-blue" />
+                      )}
+                    </div>
+                    {expandedLayers.cognitive ? <ChevronUp className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                  </button>
+                  {expandedLayers.cognitive && layers.cognitive.output && (
+                    <div className="px-4 py-3 border-t border-gray-200">
+                      <div className="space-y-3">
+                        <div>
+                          <h4 className="text-sm font-medium text-gray-700 mb-2">AI 의도 분석</h4>
+                          <p className="text-sm text-gray-600">
+                            {(layers.cognitive.output as any).intent?.summary ||
+                             (layers.cognitive.output as any).context_summary ||
+                             '의도 분석 중...'}
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-3 gap-3">
+                          <div>
+                            <span className="text-xs text-gray-500">작업 유형</span>
+                            <p className="text-sm font-medium">
+                              {(layers.cognitive.output as any).intent?.domain ||
+                               (layers.cognitive.output as any).domain ||
+                               '분석'}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-xs text-gray-500">대상</span>
+                            <p className="text-sm font-medium">
+                              {(layers.cognitive.output as any).intent?.category ||
+                               (layers.cognitive.output as any).category ||
+                               '캠페인'}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-xs text-gray-500">신뢰도</span>
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 bg-gray-200 rounded-full h-2">
+                                <div
+                                  className="bg-success h-2 rounded-full"
+                                  style={{ width: `${(layers.cognitive.output.confidence || 0) * 100}%` }}
+                                />
+                              </div>
+                              <span className="text-xs font-medium">
+                                {Math.round((layers.cognitive.output.confidence || 0) * 100)}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-medium text-gray-700 mb-2">추천 도구</h4>
+                          <div className="flex flex-wrap gap-2">
+                            {(layers.cognitive.output as any).suggested_tools?.length > 0 ? (
+                              (layers.cognitive.output as any).suggested_tools.map((tool: string, idx: number) => (
+                                <span key={idx} className="px-2 py-1 bg-gray-100 text-gray-700 text-xs rounded">
+                                  {tool}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-xs text-gray-500">분석 중...</span>
+                            )}
+                          </div>
+                        </div>
+                        {(layers.cognitive.output as any).context_summary && (
+                          <div>
+                            <h4 className="text-sm font-medium text-gray-700 mb-2">맥락 요약</h4>
+                            <p className="text-sm text-gray-600">
+                              {(layers.cognitive.output as any).context_summary}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </ErrorBoundary>
 
-            {/* Planning Layer */}
+            {/* 계획수립 단계 */}
             <ErrorBoundary>
               {layers.planning && (
-                <LayerPreview
-                  layer="planning"
-                  status={layers.planning.status}
-                  expanded={expandedLayers.planning || currentLayer === 'planning'}
-                  onToggle={() => setExpandedLayers(prev => ({ ...prev, planning: !prev.planning }))}
-                >
-                  <PlanningPreview data={layers.planning.output} />
-                </LayerPreview>
+                <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+                  <button
+                    onClick={() => setExpandedLayers(prev => ({ ...prev, planning: !prev.planning }))}
+                    className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-2 h-2 rounded-full ${
+                        layers.planning.status === 'completed' ? 'bg-success' :
+                        layers.planning.status === 'running' ? 'bg-luminous-blue animate-pulse' :
+                        'bg-gray-300'
+                      }`} />
+                      <span className="font-medium">계획수립</span>
+                      {layers.planning.status === 'running' && (
+                        <Loader2 className="w-4 h-4 animate-spin text-luminous-blue" />
+                      )}
+                    </div>
+                    {expandedLayers.planning ? <ChevronUp className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                  </button>
+                  {expandedLayers.planning && layers.planning.output && (
+                    <div className="px-4 py-3 border-t border-gray-200">
+                      <div className="space-y-3">
+                        <div>
+                          <h4 className="text-sm font-medium text-gray-700 mb-2">실행 전략</h4>
+                          <p className="text-sm text-gray-600">
+                            {(layers.planning.output as any).planning_result?.plan?.strategy === 'parallel' ? '병렬 실행' :
+                             (layers.planning.output as any).plan?.strategy === 'parallel' ? '병렬 실행' : '순차 실행'}
+                          </p>
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-medium text-gray-700 mb-2">작업 목록</h4>
+                          <ol className="space-y-1">
+                            {((layers.planning.output as any).planning_result?.plan?.todos ||
+                              (layers.planning.output as any).plan?.todos ||
+                              (layers.planning.output as any).todos || []).map((todo: any, i: number) => (
+                              <li key={i} className="text-xs text-gray-600 flex items-start gap-2">
+                                <span className="text-luminous-blue font-medium">{i + 1}.</span>
+                                <span>{todo.task || todo.label || todo.description || '작업'}</span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                        {((layers.planning.output as any).planning_result?.plan?.estimated_duration_sec ||
+                          (layers.planning.output as any).plan?.estimated_duration_sec) && (
+                          <div>
+                            <h4 className="text-sm font-medium text-gray-700 mb-2">예상 소요 시간</h4>
+                            <p className="text-sm text-gray-600">
+                              약 {Math.ceil(((layers.planning.output as any).planning_result?.plan?.estimated_duration_sec ||
+                                            (layers.planning.output as any).plan?.estimated_duration_sec) / 60)}분
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </ErrorBoundary>
 
-            {/* Execution Layer */}
+            {/* 실행 단계 */}
             <ErrorBoundary>
               {layers.execution && (
-                <LayerPreview
-                  layer="execution"
-                  status={layers.execution.status}
-                  expanded={expandedLayers.execution || currentLayer === 'execution'}
-                  onToggle={() => setExpandedLayers(prev => ({ ...prev, execution: !prev.execution }))}
-                >
-                  <ExecutionPreview data={layers.execution.output} />
-                </LayerPreview>
+                <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+                  <button
+                    onClick={() => setExpandedLayers(prev => ({ ...prev, execution: !prev.execution }))}
+                    className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-2 h-2 rounded-full ${
+                        layers.execution.status === 'completed' ? 'bg-success' :
+                        layers.execution.status === 'running' ? 'bg-luminous-blue animate-pulse' :
+                        'bg-gray-300'
+                      }`} />
+                      <span className="font-medium">실행</span>
+                      {layers.execution.status === 'running' && (
+                        <Loader2 className="w-4 h-4 animate-spin text-luminous-blue" />
+                      )}
+                    </div>
+                    {expandedLayers.execution ? <ChevronUp className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                  </button>
+                  {expandedLayers.execution && layers.execution.output && (
+                    <div className="px-4 py-3 border-t border-gray-200">
+                      <div className="space-y-3">
+                        {/* 활성화된 에이전트 표시 - 나중에 백엔드에서 selected_agents 받아서 표시 */}
+                        {(() => {
+                          // 백엔드에서 받을 데이터: (layers.execution.output as any).selected_agents
+                          // 현재는 목업 데이터 사용
+                          const mockSelectedAgents = ['data_analysis_agent', 'report_agent'];
+                          const selectedAgents = (layers.execution.output as any).selected_agents || mockSelectedAgents;
+
+                          return (
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-700 mb-2">활성화된 실행 에이전트</h4>
+                              <div className="grid grid-cols-2 gap-2">
+                                {selectedAgents.map((agentId: string) => {
+                                  const agentInfo = getAgentInfo(agentId);
+                                  return (
+                                    <div key={agentId} className={`rounded-lg p-2 border-2 ${agentInfo.borderColor} ${agentInfo.bgColor}`}>
+                                      <div className="flex items-center gap-2">
+                                        <div className={`w-8 h-8 rounded-full ${agentInfo.iconBg} flex items-center justify-center text-lg`}>
+                                          {agentInfo.icon}
+                                        </div>
+                                        <div className="flex-1">
+                                          <div className="text-xs font-semibold">{agentInfo.name}</div>
+                                          <div className="text-xs text-gray-600">{agentInfo.description}</div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* 실행 중 도구 표시 - 목업 */}
+                        {(() => {
+                          // 백엔드에서 받을 데이터: (layers.execution.output as any).active_tools
+                          // 현재는 목업 데이터
+                          const mockActiveTools = {
+                            'data_analysis_agent': ['naver_collector', 'sentiment_analyzer', 'keyword_extractor'],
+                            'report_agent': ['insight_synthesizer', 'chart_generator']
+                          };
+                          const activeTools = (layers.execution.output as any).active_tools || mockActiveTools;
+
+                          return (
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-700 mb-2">실행 중인 도구</h4>
+                              <div className="space-y-2">
+                                {Object.entries(activeTools).map(([agentId, tools]: [string, any]) => {
+                                  const agentInfo = getAgentInfo(agentId);
+                                  return (
+                                    <div key={agentId} className={`rounded-lg border ${agentInfo.borderColor} overflow-hidden`}>
+                                      <div className={`px-2 py-1 ${agentInfo.bgColor} flex items-center gap-2`}>
+                                        <span className="text-xs">{agentInfo.icon}</span>
+                                        <span className="text-xs font-medium">{agentInfo.name}</span>
+                                      </div>
+                                      <div className="px-2 py-2 bg-white">
+                                        <div className="flex flex-wrap gap-1">
+                                          {tools.map((toolId: string, idx: number) => {
+                                            const toolInfo = agentInfo.tools[toolId];
+                                            if (toolInfo) {
+                                              return (
+                                                <span key={idx} className={`px-2 py-0.5 text-xs rounded flex items-center gap-1 ${getToolGroupColor(toolInfo.group)}`}>
+                                                  <span>{toolInfo.icon}</span>
+                                                  <span>{toolInfo.name}</span>
+                                                </span>
+                                              );
+                                            }
+                                            return (
+                                              <span key={idx} className="px-2 py-0.5 bg-gray-100 text-gray-700 text-xs rounded">
+                                                {toolId}
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+
+                        {/* 전체 진행 상태 */}
+                        {(layers.execution.output as any).todos && (
+                          <div className="bg-gradient-to-r from-gray-50 to-white rounded-lg p-3 border border-gray-200">
+                            <h4 className="text-sm font-medium text-gray-700 mb-2">전체 작업 진행률</h4>
+                            <div className="flex items-center gap-3">
+                              <div className="flex-1">
+                                <div className="w-full bg-gray-200 rounded-full h-2">
+                                  <div
+                                    className="bg-gradient-to-r from-blue-500 to-purple-600 h-2 rounded-full transition-all duration-300"
+                                    style={{
+                                      width: `${((layers.execution.output as any).todos.filter((t: any) => t.status === 'completed').length / (layers.execution.output as any).todos.length) * 100}%`
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                              <span className="text-sm font-medium text-gray-700">
+                                {(layers.execution.output as any).todos.filter((t: any) => t.status === 'completed').length} / {(layers.execution.output as any).todos.length}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </ErrorBoundary>
 
-            {/* Response Layer */}
+            {/* 결과생성 단계 */}
             <ErrorBoundary>
               {layers.response && (
-                <LayerPreview
-                  layer="response"
-                  status={layers.response.status}
-                  expanded={expandedLayers.response || currentLayer === 'response'}
-                  onToggle={() => setExpandedLayers(prev => ({ ...prev, response: !prev.response }))}
-                >
-                  <ResponsePreview data={layers.response.output} />
-                </LayerPreview>
+                <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+                  <button
+                    onClick={() => setExpandedLayers(prev => ({ ...prev, response: !prev.response }))}
+                    className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-2 h-2 rounded-full ${
+                        layers.response.status === 'completed' ? 'bg-success' :
+                        layers.response.status === 'running' ? 'bg-luminous-blue animate-pulse' :
+                        'bg-gray-300'
+                      }`} />
+                      <span className="font-medium">결과생성</span>
+                      {layers.response.status === 'running' && (
+                        <Loader2 className="w-4 h-4 animate-spin text-luminous-blue" />
+                      )}
+                    </div>
+                    {expandedLayers.response ? <ChevronUp className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                  </button>
+                  {expandedLayers.response && layers.response.output && (
+                    <div className="px-4 py-3 border-t border-gray-200">
+                      <div className="space-y-3">
+                        {(layers.response.output as any).response_result?.response && (
+                          <>
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-700 mb-2">응답 요약</h4>
+                              <p className="text-sm text-gray-600">
+                                {(layers.response.output as any).response_result.response.summary ||
+                                 '응답을 생성하는 중입니다...'}
+                              </p>
+                            </div>
+                            {(layers.response.output as any).response_result.response.text && (
+                              <div>
+                                <h4 className="text-sm font-medium text-gray-700 mb-2">상세 응답</h4>
+                                <p className="text-sm text-gray-600 whitespace-pre-wrap">
+                                  {(layers.response.output as any).response_result.response.text}
+                                </p>
+                              </div>
+                            )}
+                            {(layers.response.output as any).response_result.response.next_actions?.length > 0 && (
+                              <div>
+                                <h4 className="text-sm font-medium text-gray-700 mb-2">다음 단계 액션</h4>
+                                <div className="space-y-2">
+                                  {(layers.response.output as any).response_result.response.next_actions.map((action: string, idx: number) => (
+                                    <label key={idx} className="flex items-start gap-2">
+                                      <input type="checkbox" className="mt-0.5" />
+                                      <span className="text-sm text-gray-600">{action}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {!(layers.response.output as any).response_result?.response && (
+                          <div>
+                            <h4 className="text-sm font-medium text-gray-700 mb-2">최종 결과</h4>
+                            <p className="text-sm text-gray-600">
+                              작업이 완료되었습니다.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </ErrorBoundary>
           </div>

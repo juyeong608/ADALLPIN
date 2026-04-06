@@ -6,6 +6,7 @@ Reference: docs/specs/API_SPEC.md#agent
 import asyncio
 import uuid
 from typing import Any
+from datetime import datetime, date
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, WebSocket
 
@@ -23,6 +24,8 @@ logger = get_logger(__name__)
 
 # 비동기 실행 상태 저장
 _async_sessions: dict[str, dict[str, Any]] = {}
+# 실행 중인 태스크 저장
+_running_tasks: dict[str, asyncio.Task] = {}
 
 
 @router.post("/run", response_model=AgentRunResponse)
@@ -174,12 +177,23 @@ async def run_agent_async(
     }
 
     # 백그라운드 태스크로 에이전트 실행
-    background_tasks.add_task(
-        _run_agent_background,
-        session_id=session_id,
-        message=request.message,
-        language=request.language,
+    # 기존 실행 중인 태스크가 있으면 취소
+    if session_id in _running_tasks:
+        old_task = _running_tasks[session_id]
+        if not old_task.done():
+            old_task.cancel()
+            logger.info(f"Cancelled existing task for session {session_id}")
+
+    # 백그라운드 태스크로 실행
+    import asyncio
+    task = asyncio.create_task(
+        _run_agent_background(
+            session_id=session_id,
+            message=request.message,
+            language=request.language,
+        )
     )
+    _running_tasks[session_id] = task
 
     return AgentRunAsyncResponse(
         session_id=session_id,
@@ -216,10 +230,39 @@ async def _run_agent_background(
         final_state = {}
 
         async for chunk in agent.astream(initial_state, config=config):
+            # 일시정지 상태 확인
+            pause_controller = get_pause_controller()
+            if pause_controller.is_paused(session_id):
+                logger.info(f"Agent execution paused for session {session_id}")
+                _async_sessions[session_id]["status"] = "paused"
+                await connection_manager.send_json(
+                    session_id,
+                    {
+                        "type": "paused",
+                        "session_id": session_id,
+                        "message": "Agent execution paused. Send a new message to continue."
+                    }
+                )
+                return  # 실행 일시정지
+
             # 각 노드의 실행 결과를 처리
             for node_name, node_output in chunk.items():
                 if node_name == "__end__":
                     continue
+
+                # 노드 처리 전에도 일시정지 상태 확인
+                if pause_controller.is_paused(session_id):
+                    logger.info(f"Agent execution paused (during node processing) for session {session_id}")
+                    _async_sessions[session_id]["status"] = "paused"
+                    await connection_manager.send_json(
+                        session_id,
+                        {
+                            "type": "paused",
+                            "session_id": session_id,
+                            "message": "에이전트가 일시정지되었습니다."
+                        }
+                    )
+                    return  # 즉시 중단
 
                 # 노드 시작 알림
                 layer_name = node_name.replace("_node", "").replace("node", "")
@@ -240,13 +283,35 @@ async def _run_agent_background(
                     # 최종 상태 업데이트
                     final_state.update(node_output)
 
-                # 노드 완료 알림
+                # 노드 완료 전에 다시 일시정지 확인
+                if pause_controller.is_paused(session_id):
+                    logger.info(f"Agent execution paused (before node complete) for session {session_id}")
+                    _async_sessions[session_id]["status"] = "paused"
+                    return  # 즉시 중단, 완료 메시지 보내지 않음
+
+                # 노드 완료 알림 - datetime 객체 처리
+                # node_output을 안전하게 직렬화 가능한 형태로 변환
+                def make_json_safe(obj):
+                    """재귀적으로 JSON 직렬화 가능한 객체로 변환"""
+                    if hasattr(obj, 'isoformat'):  # datetime 객체
+                        return obj.isoformat()
+                    elif isinstance(obj, dict):
+                        return {k: make_json_safe(v) for k, v in obj.items()}
+                    elif isinstance(obj, list):
+                        return [make_json_safe(item) for item in obj]
+                    elif isinstance(obj, (str, int, float, bool, type(None))):
+                        return obj
+                    else:
+                        return str(obj)
+
+                safe_output = make_json_safe(node_output) if node_output else {}
+
                 await connection_manager.send_json(
                     session_id,
                     {
                         "type": "layer_complete",
                         "layer": layer_name,
-                        "output": node_output,
+                        "output": safe_output,
                         "session_id": session_id
                     }
                 )
@@ -255,20 +320,32 @@ async def _run_agent_background(
         if not response_result and final_state:
             response_result = final_state.get("response_result", {})
 
-        # 완료 메시지 전송
-        await connection_manager.send_json(
-            session_id,
-            {
-                "type": "complete",
-                "result": response_result,
-                "session_id": session_id
-            }
-        )
+        # 완료 전 최종 일시정지 확인
+        if not pause_controller.is_paused(session_id):
+            # 일시정지되지 않은 경우에만 완료 메시지 전송
+            await connection_manager.send_json(
+                session_id,
+                {
+                    "type": "complete",
+                    "result": response_result,
+                    "session_id": session_id
+                }
+            )
 
-        _async_sessions[session_id]["status"] = "completed"
-        _async_sessions[session_id]["result"] = response_result
+            _async_sessions[session_id]["status"] = "completed"
+            _async_sessions[session_id]["result"] = response_result
 
-        logger.info("Async agent run completed", session_id=session_id)
+            logger.info("Async agent run completed", session_id=session_id)
+        else:
+            # 일시정지된 경우
+            logger.info("Agent execution was paused, skipping completion message", session_id=session_id)
+
+    except asyncio.CancelledError:
+        # 태스크가 취소된 경우 (일시정지)
+        logger.info(f"Agent task cancelled for session {session_id}")
+        _async_sessions[session_id]["status"] = "paused"
+        # CancelledError는 다시 raise해야 함
+        raise
 
     except Exception as e:
         logger.exception("Async agent error", session_id=session_id)
@@ -307,13 +384,84 @@ async def websocket_endpoint(
             }
         )
 
-        # 메시지 수신 대기 (주로 ping/pong용)
+        # 메시지 수신 대기
         while True:
             try:
-                data = await websocket.receive_json()
-                # 간단한 ping/pong 처리
-                if data.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"})
+                # 텍스트 또는 JSON 메시지 수신
+                raw_data = await websocket.receive()
+
+                # JSON 메시지 처리
+                if "text" in raw_data:
+                    text_data = raw_data["text"]
+
+                    # JSON 파싱 시도
+                    try:
+                        import json
+                        data = json.loads(text_data)
+
+                        # ping/pong 처리
+                        if data.get("type") == "ping":
+                            await websocket.send_json({"type": "pong"})
+
+                        # 일시정지 명령 처리
+                        elif data.get("type") == "pause" or data.get("type") == "stop":
+                            logger.info(f"Pause command received for session {session_id}")
+
+                            # pause controller를 사용하여 에이전트 일시정지
+                            pause_controller = get_pause_controller()
+                            success = pause_controller.pause(session_id, reason="user_pause")
+
+                            # 실행 중인 태스크 취소
+                            if session_id in _running_tasks:
+                                task = _running_tasks[session_id]
+                                if not task.done():
+                                    task.cancel()
+                                    logger.info(f"Cancelled running task for session {session_id}")
+                                    del _running_tasks[session_id]
+
+                            # 세션 상태 업데이트
+                            if session_id in _async_sessions:
+                                _async_sessions[session_id]["status"] = "paused"
+
+                            # 일시정지 확인 메시지 전송 (에이전트 응답은 보내지 않음)
+                            await websocket.send_json({
+                                "type": "paused",
+                                "session_id": session_id,
+                                "success": success,
+                                "message": "에이전트가 일시정지되었습니다."
+                            })
+
+                    except json.JSONDecodeError:
+                        # JSON이 아닌 일반 텍스트 메시지 (사용자 질문)
+                        message = text_data
+                        logger.info(f"User message received for session {session_id}: {message[:100]}...")
+
+                        # 세션이 일시정지 상태였다면 재개
+                        pause_controller = get_pause_controller()
+                        if pause_controller.is_paused(session_id):
+                            pause_controller.resume(session_id)
+                            logger.info(f"Resuming paused session {session_id}")
+
+                        # 백그라운드에서 에이전트 실행
+                        import asyncio
+
+                        # 기존 실행 중인 태스크가 있으면 취소
+                        if session_id in _running_tasks:
+                            old_task = _running_tasks[session_id]
+                            if not old_task.done():
+                                old_task.cancel()
+                                logger.info(f"Cancelled existing task for session {session_id}")
+
+                        # 새 태스크 생성 및 저장
+                        task = asyncio.create_task(
+                            _run_agent_background(
+                                session_id=session_id,
+                                message=message,
+                                language="ko"
+                            )
+                        )
+                        _running_tasks[session_id] = task
+
             except Exception as e:
                 logger.debug(f"WebSocket receive error: {e}")
                 break
@@ -321,4 +469,12 @@ async def websocket_endpoint(
     except Exception as e:
         logger.error(f"WebSocket error for session {session_id}: {e}")
     finally:
+        # 연결 해제 시 실행 중인 태스크 정리
+        if session_id in _running_tasks:
+            task = _running_tasks[session_id]
+            if not task.done():
+                task.cancel()
+                logger.info(f"Cancelled task on disconnect for session {session_id}")
+            del _running_tasks[session_id]
+
         connection_manager.disconnect(session_id)
