@@ -17,11 +17,11 @@ const initialState: PortfolioState = {
   clients: MOCK_CLIENTS,
   teamMembers: MOCK_TEAM_MEMBERS,
   selectedClientId: null,
-  totalOperatingBudget: 218000000,
-  totalRevenue: 19680000,
-  kpiAchievedCount: 8,
-  totalKpiCount: 12,
-  totalSavedHours: 134,
+  totalOperatingBudget: 128000000,
+  totalRevenue: 9440000,
+  kpiAchievedCount: 2,
+  totalKpiCount: 3,
+  totalSavedHours: 241,
 };
 
 const portfolioSlice = createSlice({

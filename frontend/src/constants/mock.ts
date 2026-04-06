@@ -85,6 +85,13 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'pending',
         urgency: 'warning',
         consequence: '빠른 승인 시 오늘 저녁 타임 노출 가능',
+        flowPosition: {
+          layer: 'execute',
+          subStep: '소재 생성',
+          stepNumber: 3,
+          totalSteps: 3,
+          reason: 'AI 생성 소재 품질 검증 필요'
+        },
       },
       {
         id: 'h2',
@@ -97,6 +104,10 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'pending',
         urgency: 'critical',
         consequence: '매분 ₩1,800 비효율 지출 중',
+        flowPosition: {
+          layer: 'plan',
+          reason: '예산 초과 승인 권한 필요'
+        },
         choices: [
           {
             id: 'ch1',
@@ -127,15 +138,56 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
       { date: '3/17', roas: 385, ctr: 3.2, cpa: 8664 },
     ],
     funnelData: {
-      totalImpressions: 524000,
-      stages: [
-        { from: '노출', to: '클릭', dropRate: 96.8, remaining: 16768 },
-        { from: '클릭', to: '랜딩', dropRate: 20.0, remaining: 13414 },
-        { from: '랜딩', to: '장바구니', dropRate: 80.0, remaining: 2683 },
-        { from: '장바구니', to: '구매', dropRate: 90.8, remaining: 247 },
-        { from: '구매', to: '재구매', dropRate: 78.0, remaining: 54 }
-      ],
-      overallConversionRate: 0.047
+      all: {
+        totalImpressions: 524000,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 96.8, remaining: 16768 },
+          { from: '클릭', to: '랜딩', dropRate: 20.0, remaining: 13414 },
+          { from: '랜딩', to: '장바구니', dropRate: 80.0, remaining: 2683 },
+          { from: '장바구니', to: '구매', dropRate: 90.8, remaining: 247 }
+        ],
+        overallConversionRate: 0.047
+      },
+      naver: {
+        totalImpressions: 188640,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 97.2, remaining: 5282 },
+          { from: '클릭', to: '랜딩', dropRate: 18.0, remaining: 4331 },
+          { from: '랜딩', to: '장바구니', dropRate: 75.0, remaining: 1083 },
+          { from: '장바구니', to: '구매', dropRate: 88.0, remaining: 130 }
+        ],
+        overallConversionRate: 0.069
+      },
+      meta: {
+        totalImpressions: 146720,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 95.8, remaining: 6162 },
+          { from: '클릭', to: '랜딩', dropRate: 25.0, remaining: 4622 },
+          { from: '랜딩', to: '장바구니', dropRate: 82.0, remaining: 832 },
+          { from: '장바구니', to: '구매', dropRate: 92.0, remaining: 67 }
+        ],
+        overallConversionRate: 0.046
+      },
+      google: {
+        totalImpressions: 41920,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 94.2, remaining: 2431 },
+          { from: '클릭', to: '랜딩', dropRate: 12.0, remaining: 2140 },
+          { from: '랜딩', to: '장바구니', dropRate: 70.0, remaining: 642 },
+          { from: '장바구니', to: '구매', dropRate: 85.0, remaining: 96 }
+        ],
+        overallConversionRate: 0.229
+      },
+      kakao: {
+        totalImpressions: 125760,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 98.1, remaining: 2390 },
+          { from: '클릭', to: '랜딩', dropRate: 30.0, remaining: 1673 },
+          { from: '랜딩', to: '장바구니', dropRate: 88.0, remaining: 201 },
+          { from: '장바구니', to: '구매', dropRate: 95.0, remaining: 10 }
+        ],
+        overallConversionRate: 0.008
+      }
     },
     budgetSimulation: {
       allocations: [
@@ -249,6 +301,10 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'delayed',
         urgency: 'critical',
         consequence: '오늘 내 미승인 시 일 ₩150K 손실 지속',
+        flowPosition: {
+          layer: 'intent',
+          reason: '캠페인 전략 변경 규모가 큼'
+        },
       },
       {
         id: 'hf-h2',
@@ -261,6 +317,13 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'delayed',
         urgency: 'critical',
         consequence: '매시간 ₩8,500 손실 중',
+        flowPosition: {
+          layer: 'execute',
+          subStep: '대량 소재 생성',
+          stepNumber: 2,
+          totalSteps: 4,
+          reason: '20종 동시 교체에 대한 승인 필요'
+        },
       },
       {
         id: 'hf-h3',
@@ -273,6 +336,10 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'delayed',
         urgency: 'critical',
         consequence: '결정 지연으로 추가 손실 확대',
+        flowPosition: {
+          layer: 'result',
+          reason: '최종 결과 적용 전 승인 필요'
+        },
         choices: [
           {
             id: 'hf-ch1',
@@ -303,15 +370,56 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
       { date: '3/17', roas: 198, ctr: 2.1, cpa: 14500 },
     ],
     funnelData: {
-      totalImpressions: 892000,
-      stages: [
-        { from: '노출', to: '클릭', dropRate: 97.9, remaining: 18732 },
-        { from: '클릭', to: '랜딩', dropRate: 30.0, remaining: 13112 },
-        { from: '랜딩', to: '장바구니', dropRate: 75.0, remaining: 3278 },
-        { from: '장바구니', to: '구매', dropRate: 90.9, remaining: 298 },
-        { from: '구매', to: '재구매', dropRate: 82.0, remaining: 54 }
-      ],
-      overallConversionRate: 0.033
+      all: {
+        totalImpressions: 892000,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 97.9, remaining: 18732 },
+          { from: '클릭', to: '랜딩', dropRate: 30.0, remaining: 13112 },
+          { from: '랜딩', to: '장바구니', dropRate: 75.0, remaining: 3278 },
+          { from: '장바구니', to: '구매', dropRate: 90.9, remaining: 298 }
+        ],
+        overallConversionRate: 0.033
+      },
+      naver: {
+        totalImpressions: 312200,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 98.5, remaining: 4683 },
+          { from: '클릭', to: '랜딩', dropRate: 35.0, remaining: 3044 },
+          { from: '랜딩', to: '장바구니', dropRate: 78.0, remaining: 670 },
+          { from: '장바구니', to: '구매', dropRate: 93.0, remaining: 47 }
+        ],
+        overallConversionRate: 0.015
+      },
+      meta: {
+        totalImpressions: 214080,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 97.8, remaining: 4710 },
+          { from: '클릭', to: '랜딩', dropRate: 28.0, remaining: 3391 },
+          { from: '랜딩', to: '장바구니', dropRate: 73.0, remaining: 915 },
+          { from: '장바구니', to: '구매', dropRate: 89.0, remaining: 101 }
+        ],
+        overallConversionRate: 0.047
+      },
+      google: {
+        totalImpressions: 107040,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 96.5, remaining: 3746 },
+          { from: '클릭', to: '랜딩', dropRate: 22.0, remaining: 2922 },
+          { from: '랜딩', to: '장바구니', dropRate: 68.0, remaining: 935 },
+          { from: '장바구니', to: '구매', dropRate: 86.0, remaining: 131 }
+        ],
+        overallConversionRate: 0.122
+      },
+      kakao: {
+        totalImpressions: 258680,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 98.3, remaining: 4397 },
+          { from: '클릭', to: '랜딩', dropRate: 38.0, remaining: 2726 },
+          { from: '랜딩', to: '장바구니', dropRate: 82.0, remaining: 491 },
+          { from: '장바구니', to: '구매', dropRate: 95.0, remaining: 25 }
+        ],
+        overallConversionRate: 0.010
+      }
     },
     budgetSimulation: {
       allocations: [
@@ -430,6 +538,10 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
         status: 'pending',
         urgency: 'normal',
         consequence: '오늘 중 클라이언트 발송',
+        flowPosition: {
+          layer: 'result',
+          reason: '리포트 발송 전 최종 검토'
+        },
       },
     ],
     chartData: [
@@ -442,15 +554,56 @@ export const CLIENT_DATA_MAP: Record<string, ClientData> = {
       { date: '3/17', roas: 520, ctr: 4.8, cpa: 7700 },
     ],
     funnelData: {
-      totalImpressions: 745000,
-      stages: [
-        { from: '노출', to: '클릭', dropRate: 95.2, remaining: 35760 },
-        { from: '클릭', to: '랜딩', dropRate: 15.0, remaining: 30396 },
-        { from: '랜딩', to: '장바구니', dropRate: 80.0, remaining: 6079 },
-        { from: '장바구니', to: '구매', dropRate: 92.0, remaining: 485 },
-        { from: '구매', to: '재구매', dropRate: 70.0, remaining: 146 }
-      ],
-      overallConversionRate: 0.065
+      all: {
+        totalImpressions: 745000,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 95.2, remaining: 35760 },
+          { from: '클릭', to: '랜딩', dropRate: 15.0, remaining: 30396 },
+          { from: '랜딩', to: '장바구니', dropRate: 80.0, remaining: 6079 },
+          { from: '장바구니', to: '구매', dropRate: 92.0, remaining: 485 }
+        ],
+        overallConversionRate: 0.065
+      },
+      naver: {
+        totalImpressions: 275650,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 95.0, remaining: 13783 },
+          { from: '클릭', to: '랜딩', dropRate: 12.0, remaining: 12129 },
+          { from: '랜딩', to: '장바구니', dropRate: 76.0, remaining: 2911 },
+          { from: '장바구니', to: '구매', dropRate: 89.0, remaining: 320 }
+        ],
+        overallConversionRate: 0.116
+      },
+      meta: {
+        totalImpressions: 156450,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 96.2, remaining: 5945 },
+          { from: '클릭', to: '랜딩', dropRate: 18.0, remaining: 4875 },
+          { from: '랜딩', to: '장바구니', dropRate: 79.0, remaining: 1024 },
+          { from: '장바구니', to: '구매', dropRate: 91.0, remaining: 92 }
+        ],
+        overallConversionRate: 0.059
+      },
+      google: {
+        totalImpressions: 119200,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 94.0, remaining: 7152 },
+          { from: '클릭', to: '랜딩', dropRate: 10.0, remaining: 6437 },
+          { from: '랜딩', to: '장바구니', dropRate: 72.0, remaining: 1802 },
+          { from: '장바구니', to: '구매', dropRate: 88.0, remaining: 216 }
+        ],
+        overallConversionRate: 0.181
+      },
+      kakao: {
+        totalImpressions: 193700,
+        stages: [
+          { from: '노출', to: '클릭', dropRate: 96.8, remaining: 6198 },
+          { from: '클릭', to: '랜딩', dropRate: 20.0, remaining: 4958 },
+          { from: '랜딩', to: '장바구니', dropRate: 85.0, remaining: 744 },
+          { from: '장바구니', to: '구매', dropRate: 94.0, remaining: 45 }
+        ],
+        overallConversionRate: 0.023
+      }
     },
     budgetSimulation: {
       allocations: [
@@ -517,16 +670,17 @@ export const MOCK_BUDGET_SIMULATION = CLIENT_DATA_MAP['코스모스 뷰티'].bud
 
 // 전체 클라이언트 리스트 (포트폴리오 뷰용)
 export const MOCK_CLIENTS: Client[] = [
-  { id: 'c1', name: '코스모스 뷰티', ae: '김지수', roas: 385, roasVsTarget: 10, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.06.30', revenue: 3360000, mer: 4.2, ltv: 115000, ltvChange: 11 },
+  { id: 'c1', name: '코스모스 뷰티', ae: '최유진', roas: 385, roasVsTarget: 10, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.06.30', revenue: 3360000, mer: 4.2, ltv: 115000, ltvChange: 11 },
   { id: 'c2', name: '홈플렉스', ae: '이서연', roas: 201, roasVsTarget: -29, riskLevel: 'danger', riskScore: 3, contractExpiry: '26.04.03', revenue: 2240000, mer: 2.1, ltv: 42000, ltvChange: -8 },
   { id: 'c3', name: '스타일워크', ae: '박민호', roas: 512, roasVsTarget: 28, riskLevel: 'safe', riskScore: 1, contractExpiry: '26.11.30', revenue: 3840000, mer: 5.8, ltv: 142000, ltvChange: 22 },
 ];
 
 // 팀 멤버 데이터
 export const MOCK_TEAM_MEMBERS: TeamMember[] = [
-  { id: 'm1', name: '김지수', initials: '김지', clientCount: 1, clients: ['코스모스 뷰티'], operatingBudget: 30000000, kpiAchieved: 1, kpiTotal: 1, savedHours: 38, hitlDelayed: 0 },
-  { id: 'm2', name: '이서연', initials: '이서', clientCount: 1, clients: ['홈플렉스'], operatingBudget: 50000000, kpiAchieved: 0, kpiTotal: 1, savedHours: 27, hitlDelayed: 3 },
-  { id: 'm3', name: '박민호', initials: '박민', clientCount: 1, clients: ['스타일워크'], operatingBudget: 48000000, kpiAchieved: 1, kpiTotal: 1, savedHours: 42, hitlDelayed: 0 },
+  { id: 'm1', name: '강지수', initials: '강지', clientCount: 3, clients: ['코스모스 뷰티', '홈플렉스', '스타일워크'], operatingBudget: 128000000, kpiAchieved: 3, kpiTotal: 3, savedHours: 134, hitlDelayed: 1 },
+  { id: 'm2', name: '최유진', initials: '최유', clientCount: 1, clients: ['코스모스 뷰티'], operatingBudget: 30000000, kpiAchieved: 1, kpiTotal: 1, savedHours: 38, hitlDelayed: 0 },
+  { id: 'm3', name: '이서연', initials: '이서', clientCount: 1, clients: ['홈플렉스'], operatingBudget: 50000000, kpiAchieved: 0, kpiTotal: 1, savedHours: 27, hitlDelayed: 3 },
+  { id: 'm4', name: '박민호', initials: '박민', clientCount: 1, clients: ['스타일워크'], operatingBudget: 48000000, kpiAchieved: 1, kpiTotal: 1, savedHours: 42, hitlDelayed: 0 },
 ];
 
 // Agent Chat mock data

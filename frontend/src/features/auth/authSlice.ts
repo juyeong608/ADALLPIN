@@ -13,8 +13,8 @@ interface AuthState {
 const initialState: AuthState = {
   role: 'director', // 기본 역할을 director로 설정
   user: {
-    name: '김디렉터',
-    email: 'director@adallpin.com'
+    name: '강지수',
+    email: 'jisoo.kang@marketingpro.com'
   }
 };
 

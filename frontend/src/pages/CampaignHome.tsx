@@ -2,7 +2,7 @@ import { KpiSummaryRow } from '../components/campaign/KpiSummaryRow';
 import { ChannelTable } from '../components/campaign/ChannelTable';
 import { useSelector } from 'react-redux';
 import { RootState } from '../app/store';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Coins, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '../components/common/Badge';
 
@@ -10,13 +10,60 @@ export const CampaignHome: React.FC = () => {
   const navigate = useNavigate();
   const hitlItems = useSelector((state: RootState) => state.hitl.items);
   const clientData = useSelector((state: RootState) => state.client.currentClientData);
+  const tokenUsage = useSelector((state: RootState) => state.settings.tokenUsage);
 
   const pendingHitlItems = hitlItems.filter(item =>
     item.status === 'pending' || item.status === 'delayed'
   ).slice(0, 3);
 
+  // 토큰 사용률 계산
+  const usagePercentage = (tokenUsage.usedTokens / tokenUsage.totalTokens) * 100;
+  const isWarning = usagePercentage >= 80 && usagePercentage < 100;
+  const isDanger = usagePercentage >= 100;
+
   return (
     <div className="p-6">
+      {/* 토큰 잔여량 바 */}
+      <div className="mb-4 bg-white rounded-lg shadow-sm p-3 border border-gray-200">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <Coins className="w-4 h-4 text-gray-600" />
+            <span className="text-sm font-medium text-gray-700">토큰 사용량</span>
+            <span className="text-sm text-gray-500">
+              {tokenUsage.usedTokens.toLocaleString()} / {tokenUsage.totalTokens.toLocaleString()}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {isWarning && (
+              <div className="flex items-center gap-1 text-warning">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span className="text-xs font-medium">잔여 {(100 - usagePercentage).toFixed(0)}%</span>
+              </div>
+            )}
+            {isDanger && (
+              <div className="flex items-center gap-1 text-danger">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span className="text-xs font-medium">토큰 소진</span>
+              </div>
+            )}
+            <button
+              onClick={() => navigate('/settings')}
+              className="text-xs text-accent hover:underline"
+            >
+              토큰 구매 →
+            </button>
+          </div>
+        </div>
+        <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+          <div
+            className={`h-full transition-all duration-500 ${
+              isDanger ? 'bg-danger' : isWarning ? 'bg-warning' : 'bg-accent'
+            }`}
+            style={{ width: `${Math.min(usagePercentage, 100)}%` }}
+          />
+        </div>
+      </div>
+
       <KpiSummaryRow />
 
       {/* 매체별 현황 - 전체 너비 */}

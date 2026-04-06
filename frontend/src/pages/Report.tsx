@@ -1,22 +1,54 @@
 import React, { useState, useEffect } from 'react';
-import { useSelector } from 'react-redux';
-import { RootState } from '../app/store';
+import { useSelector, useDispatch } from 'react-redux';
+import { RootState, AppDispatch } from '../app/store';
 import { CustomTemplateTab } from '../components/report/CustomTemplateTab';
-import { FileText, Upload, Download, Clock } from 'lucide-react';
+import { FileText, Upload, Download, Clock, CheckCircle } from 'lucide-react';
 import { MOCK_KPI } from '../constants/mock';
+import {
+  setSelectedFormat,
+  startReportGeneration,
+  updateGenerationProgress,
+  completeReportGeneration,
+  setWorkspaceSettings,
+  toggleIncludeWorkspaceInfo,
+} from '../features/report/reportSlice';
+// import { addNotification } from '../features/navigation/navigationSlice';
 
 export const Report: React.FC = () => {
+  const dispatch = useDispatch<AppDispatch>();
   const [selectedTemplate, setSelectedTemplate] = useState<'report' | 'client' | 'internal' | 'custom'>('report');
-  const [selectedFormat, setSelectedFormat] = useState<'PDF' | 'PPT' | 'EXCEL'>('PDF');
   const [selectedOptions, setSelectedOptions] = useState<string[]>([
     'KPI 요약', '채널별 성과', '소재 분석', '비용 최적화'
   ]);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
+  const [showGeneratingModal, setShowGeneratingModal] = useState(false);
 
-  // Redux에서 현재 클라이언트 가져오기, KPI는 mock 데이터 사용
+  // Redux에서 상태 가져오기
   const { selectedClient } = useSelector((state: RootState) => state.client);
+  const {
+    selectedFormat,
+    isGenerating,
+    generationProgress,
+    generationStatus,
+    recentReports,
+    workspaceSettings,
+    includeWorkspaceInfo
+  } = useSelector((state: RootState) => state.report);
   const kpiData = MOCK_KPI;
+
+  // 컴포넌트 마운트 시 워크스페이스 설정 로드 (Supabase 연동 시뮬레이션)
+  useEffect(() => {
+    // TODO: 실제 Supabase에서 워크스페이스 설정 로드
+    const mockWorkspaceSettings = {
+      companyName: 'ADALLPIN',
+      logo: '/logo.png',
+      contactName: '김지수',
+      contactEmail: 'jisooo@adallpin.com',
+      contactPhone: '02-1234-5678'
+    };
+    dispatch(setWorkspaceSettings(mockWorkspaceSettings));
+  }, [dispatch]);
 
   // 옵션 변경 시 애니메이션 트리거
   useEffect(() => {
@@ -36,9 +68,76 @@ export const Report: React.FC = () => {
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
+      // 허용된 파일 형식 체크
+      const allowedExtensions = ['.xlsx', '.xls', '.pptx', '.ppt', '.docx', '.doc'];
+      const fileExtension = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+
+      if (!allowedExtensions.includes(fileExtension)) {
+        alert('허용된 파일 형식이 아닙니다. (.xlsx, .pptx, .docx 만 가능)');
+        return;
+      }
+
       setUploadedFile(file);
       setSelectedTemplate('custom');
     }
+  };
+
+  const handleGenerateReport = async () => {
+    setShowGeneratingModal(true);
+    dispatch(startReportGeneration());
+
+    // 보고서 생성 시뮬레이션 (실제로는 백엔드 API 호출)
+    for (let i = 0; i <= 100; i += 10) {
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      let status = '보고서를 생성 중입니다';
+      if (i === 20) status = '데이터를 수집하고 있습니다';
+      if (i === 40) status = '템플릿을 적용하고 있습니다';
+      if (i === 60) status = '차트를 생성하고 있습니다';
+      if (i === 80) status = '최종 검토를 진행하고 있습니다';
+      if (i === 100) status = '보고서 생성이 완료되었습니다';
+
+      dispatch(updateGenerationProgress({ progress: i, status }));
+    }
+
+    // 파일명 생성 규칙: 클라이언트명_기간_작성일.확장자
+    const clientName = typeof selectedClient === 'string' ? selectedClient : '코스모스뷰티';
+    const today = new Date();
+    const dateStr = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+    const fileName = `${clientName}_202403_${dateStr}.${selectedFormat.toLowerCase()}`;
+
+    // 보고서 생성 완료
+    const newReport = {
+      id: Date.now().toString(),
+      title: selectedTemplate === 'custom' ? uploadedFile?.name || '커스텀 보고서' : `${getTemplateTitle()} - 3월`,
+      clientName,
+      dateRange: '2024.03.01 - 2024.03.31',
+      createdAt: new Date().toISOString(),
+      fileName,
+      format: selectedFormat,
+    };
+
+    dispatch(completeReportGeneration(newReport));
+
+    // 알림 추가 - TODO: 알림 기능 구현 필요
+    // dispatch(addNotification({
+    //   id: Date.now().toString(),
+    //   type: 'success',
+    //   title: '리포트 생성 완료',
+    //   message: `${fileName} 파일이 생성되었습니다.`,
+    //   timestamp: new Date().toISOString(),
+    //   isRead: false,
+    // }));
+
+    // 파일 다운로드 시뮬레이션
+    setTimeout(() => {
+      const link = document.createElement('a');
+      link.href = '#'; // 실제로는 생성된 파일 URL
+      link.download = fileName;
+      link.click();
+
+      setShowGeneratingModal(false);
+    }, 1000);
   };
 
   const getTemplateTitle = () => {
@@ -56,6 +155,14 @@ export const Report: React.FC = () => {
       return selectedClient;
     }
     return '코스모스 뷰티';
+  };
+
+  const handleDownloadReport = (report: typeof recentReports[0]) => {
+    // 다운로드 시뮬레이션
+    const link = document.createElement('a');
+    link.href = '#'; // 실제로는 저장된 파일 URL
+    link.download = report.fileName;
+    link.click();
   };
 
   return (
@@ -128,7 +235,7 @@ export const Report: React.FC = () => {
                   <input
                     type="file"
                     onChange={handleFileUpload}
-                    accept=".xlsx,.xls,.pptx,.ppt"
+                    accept=".xlsx,.xls,.pptx,.ppt,.docx,.doc"
                     className="hidden"
                   />
                   <Upload className={`w-6 h-6 mx-auto mb-2 ${
@@ -181,30 +288,63 @@ export const Report: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 출력 형식 */}
+                {/* 출력 형식 - 라디오 버튼으로 변경 */}
                 <div className="mb-6">
                   <h3 className="text-base font-medium text-gray-900 mb-4">출력 형식</h3>
-                  <div className="flex gap-2">
+                  <div className="space-y-2">
                     {(['PDF', 'PPT', 'EXCEL'] as const).map(format => (
-                      <button
+                      <label
                         key={format}
-                        onClick={() => setSelectedFormat(format)}
-                        className={`px-6 py-2 text-sm rounded-lg transition-all ${
-                          selectedFormat === format
-                            ? 'bg-accent text-white'
-                            : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50'
-                        }`}
+                        className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer transition-all"
                       >
-                        {format}
-                      </button>
+                        <input
+                          type="radio"
+                          name="outputFormat"
+                          checked={selectedFormat === format}
+                          onChange={() => dispatch(setSelectedFormat(format))}
+                          className="w-4 h-4 text-accent"
+                        />
+                        <span className="text-sm font-medium">{format}</span>
+                        <span className="text-xs text-gray-500 ml-auto">
+                          {format === 'PDF' && '인쇄 및 공유용'}
+                          {format === 'PPT' && '프레젠테이션용'}
+                          {format === 'EXCEL' && '데이터 분석용'}
+                        </span>
+                      </label>
                     ))}
                   </div>
                 </div>
+
+                {/* 로고·담당자명 자동 삽입 옵션 */}
+                {workspaceSettings && (
+                  <div className="mb-6">
+                    <label className="flex items-center justify-between p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer transition-all">
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={includeWorkspaceInfo}
+                          onChange={() => dispatch(toggleIncludeWorkspaceInfo())}
+                          className="w-4 h-4 text-accent rounded"
+                        />
+                        <div>
+                          <span className="text-sm font-medium">회사 정보 자동 삽입</span>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            {workspaceSettings.companyName} 로고, {workspaceSettings.contactName} 담당자명
+                          </p>
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                )}
               </>
             )}
 
             {/* 생성 버튼 */}
-            <button className="w-full bg-accent text-white py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors flex items-center justify-center gap-2">
+            <button
+              onClick={handleGenerateReport}
+              disabled={isGenerating}
+              className="w-full bg-accent text-white py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               <Download className="w-4 h-4" />
               {selectedTemplate === 'custom' ? '내 양식으로 보고서 생성' : '보고서 생성'}
             </button>
@@ -216,27 +356,50 @@ export const Report: React.FC = () => {
                 최근 생성 이력
               </h3>
               <div className="space-y-2">
-                <div className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-3 h-3 text-gray-400" />
-                    <div>
-                      <p className="text-xs font-medium">3월 2주차 주간 보고서</p>
-                      <p className="text-xs text-gray-500">2024.03.15 14:30</p>
+                {recentReports.length > 0 ? (
+                  recentReports.slice(0, 5).map(report => (
+                    <div key={report.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-3 h-3 text-gray-400" />
+                        <div>
+                          <p className="text-xs font-medium">{report.title}</p>
+                          <p className="text-xs text-gray-500">
+                            {new Date(report.createdAt).toLocaleDateString('ko-KR')} {new Date(report.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleDownloadReport(report)}
+                        className="text-xs text-accent hover:text-accent/90"
+                      >
+                        다운로드
+                      </button>
                     </div>
-                  </div>
-                  <button className="text-xs text-accent hover:text-accent/90">다운로드</button>
-                </div>
-
-                <div className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-3 h-3 text-gray-400" />
-                    <div>
-                      <p className="text-xs font-medium">2월 월간 성과 보고서</p>
-                      <p className="text-xs text-gray-500">2024.03.01 10:00</p>
+                  ))
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-3 h-3 text-gray-400" />
+                        <div>
+                          <p className="text-xs font-medium">3월 2주차 주간 보고서</p>
+                          <p className="text-xs text-gray-500">2024.03.15 14:30</p>
+                        </div>
+                      </div>
+                      <button className="text-xs text-accent hover:text-accent/90">다운로드</button>
                     </div>
-                  </div>
-                  <button className="text-xs text-accent hover:text-accent/90">다운로드</button>
-                </div>
+                    <div className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-3 h-3 text-gray-400" />
+                        <div>
+                          <p className="text-xs font-medium">2월 월간 성과 보고서</p>
+                          <p className="text-xs text-gray-500">2024.03.01 10:00</p>
+                        </div>
+                      </div>
+                      <button className="text-xs text-accent hover:text-accent/90">다운로드</button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -277,6 +440,11 @@ export const Report: React.FC = () => {
                       <div className="mb-8 pb-4 border-b border-gray-300">
                         <div className="flex justify-between items-start">
                           <div>
+                            {includeWorkspaceInfo && workspaceSettings && (
+                              <div className="mb-3">
+                                <div className="text-xs text-gray-500">{workspaceSettings.companyName}</div>
+                              </div>
+                            )}
                             <h1 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
                               {getClientName()}
                             </h1>
@@ -285,8 +453,10 @@ export const Report: React.FC = () => {
                           </div>
                           <div className="text-right">
                             <p className="text-xs text-gray-500">작성일</p>
-                            <p className="text-sm font-medium">2024.04.01</p>
-                            <p className="text-xs text-gray-500 mt-2">담당: 김지수 AE</p>
+                            <p className="text-sm font-medium">{new Date().toLocaleDateString('ko-KR')}</p>
+                            {includeWorkspaceInfo && workspaceSettings && (
+                              <p className="text-xs text-gray-500 mt-2">담당: {workspaceSettings.contactName}</p>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -397,6 +567,39 @@ export const Report: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* 보고서 생성 중 모달 */}
+      {showGeneratingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-lg p-8 max-w-md w-full mx-4">
+            <div className="text-center">
+              {generationProgress < 100 ? (
+                <>
+                  <div className="mb-4">
+                    <div className="w-16 h-16 mx-auto border-4 border-accent/20 border-t-accent rounded-full animate-spin"></div>
+                  </div>
+                  <h3 className="text-lg font-semibold mb-2">{generationStatus}</h3>
+                  <div className="mt-4">
+                    <div className="bg-gray-200 rounded-full h-2 overflow-hidden">
+                      <div
+                        className="bg-accent h-full transition-all duration-300"
+                        style={{ width: `${generationProgress}%` }}
+                      ></div>
+                    </div>
+                    <p className="text-sm text-gray-500 mt-2">{generationProgress}% 완료</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <CheckCircle className="w-16 h-16 mx-auto text-green-500 mb-4" />
+                  <h3 className="text-lg font-semibold mb-2">보고서 생성 완료!</h3>
+                  <p className="text-sm text-gray-600">잠시 후 자동으로 다운로드됩니다.</p>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 애니메이션 스타일 */}
       <style>{`

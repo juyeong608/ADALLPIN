@@ -67,6 +67,14 @@ export interface Creative {
 
 export type HitlUrgency = 'critical' | 'warning' | 'normal';
 
+export interface HitlFlowPosition {
+  layer: 'intent' | 'plan' | 'execute' | 'result';  // 4개 주요 레이어
+  subStep?: string;                                  // 실행 레이어의 세부 단계 이름
+  stepNumber?: number;                              // 현재 세부 단계 번호
+  totalSteps?: number;                              // 전체 세부 단계 수
+  reason?: string;                                   // HITL 발생 사유
+}
+
 export interface HitlItem {
   id: string;
   type: HitlType;
@@ -79,6 +87,7 @@ export interface HitlItem {
   urgency: HitlUrgency;           // 추가
   consequence?: string;           // 추가 — 방치 시 결과 메시지
   choices?: HitlBudgetChoice[];   // 추가 — budget_choice 타입용
+  flowPosition?: HitlFlowPosition; // 추가 — 에이전트 플로우 내 위치 정보
 }
 
 export interface Client {
@@ -217,8 +226,8 @@ export interface ChartDataPoint {
   cpa: number;
 }
 
-// 퍼널 데이터 타입
-export interface FunnelData {
+// 퍼널 단일 데이터 타입
+export interface FunnelStageData {
   totalImpressions: number;
   stages: {
     from: string;
@@ -227,6 +236,15 @@ export interface FunnelData {
     remaining: number;  // 해당 단계 잔류 인원
   }[];
   overallConversionRate: number;
+}
+
+// 퍼널 데이터 타입 (채널별 분리)
+export interface FunnelData {
+  all: FunnelStageData;
+  naver: FunnelStageData;
+  meta: FunnelStageData;
+  google: FunnelStageData;
+  kakao: FunnelStageData;
 }
 
 // Agent Chat types
@@ -249,7 +267,7 @@ export interface TodoItem {
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
-  cardType: 'text' | 'clarify' | 'gate'; // 추가
+  cardType: 'text' | 'clarify' | 'gate' | 'hitl'; // hitl 타입 추가
   content?: string;                        // string → string? 로 변경
   timestamp: string;
   // clarify 카드용
@@ -261,6 +279,14 @@ export interface ChatMessage {
   // gate 카드용
   gateQuestion?: string;
   gateChoices?: GateChoice[];
+  // HITL 카드용
+  hitlData?: {
+    id: string;
+    title: string;
+    description: string;
+    stage: string;
+    recommendation: string;
+  };
 }
 
 export interface TaskItem {
@@ -363,4 +389,48 @@ export interface EngineMessage {
     error?: string;
     log?: string;
   };
+}
+
+// 트렌드 분석 타입 정의
+export interface TrendKeyword {
+  keyword: string;
+  values: number[]; // 0~100 상대값
+  dates: string[];
+}
+
+export interface ShoppingCategory {
+  category: string;
+  clicks: number[];
+  dates: string[];
+}
+
+export interface SentimentAnalysis {
+  positive: number;
+  negative: number;
+  neutral: number;
+  samples: {
+    id: string;
+    title: string;
+    snippet: string;
+    sentiment: 'positive' | 'negative' | 'neutral';
+    source: 'blog' | 'news';
+    isSponsored?: boolean;
+    publishedAt: string;
+  }[];
+}
+
+export interface YouTubeTrend {
+  id: string;
+  title: string;
+  viewCount: number;
+  uploadDate: string;
+  channelName: string;
+  thumbnailUrl?: string;
+}
+
+export interface TrendData {
+  keywords: TrendKeyword[];
+  shoppingCategories: ShoppingCategory[];
+  sentimentAnalysis: SentimentAnalysis;
+  youtubeVideos: YouTubeTrend[];
 }
