@@ -38,6 +38,15 @@ POC: AE당 2개 고정 (멀티플렉싱)
   → 채팅 100개여도 WebSocket 2개
 ```
 
+> **구독 전략: 전략 B (전체 구독)**
+>
+> 멀티플렉싱 구조상 AE가 WS에 연결하면 자동으로 **해당 AE의 모든 채팅방 이벤트**를 수신한다.
+> 명시적 subscribe/unsubscribe 프로토콜 없음 — user_id 기반으로 서버가 자동 라우팅한다.
+>
+> - **장점**: 방 전환 시 메시지 유실 없음, 별도 구독 관리 로직 불필요
+> - **단점**: 방이 많으면 서버 부하 증가 (POC에서는 채팅방 수가 적어 무시 가능)
+> - **대안 (미채택)**: 전략 A(현재 방만 구독)는 방 전환 시 이전 방의 이벤트를 놓칠 수 있어 REST 보충 로직이 필요함 → POC에서 제외
+
 ### 1.2 멀티플렉싱 원리
 
 ```
@@ -1242,7 +1251,25 @@ const streamMessageHandlers: Record<string, (sessionId: string, data: any) => vo
   session_paused:     (sid, d) => { store.dispatch(setSessionPaused({ sessionId: sid, ...d })); showToast("작업이 일시정지되었습니다"); },
   session_resumed:    (sid, d) => { store.dispatch(setSessionResumed({ sessionId: sid, ...d })); },
   memory_compressed:  (sid, d) => { store.dispatch(setMemoryCompressed({ sessionId: sid, ...d })); showToast("기억 저장됨"); },
-  session_deleted:    (sid, d) => { store.dispatch(removeSession(sid)); showToast("채팅방이 삭제되었습니다"); },
+  session_deleted:    (sid, d) => {
+    const state = store.getState();
+    const wasActive = state.activeSessionId === sid;
+    store.dispatch(removeSession(sid));
+    if (wasActive) {
+      // 현재 보고 있던 방이 삭제되면 다른 방으로 자동 전환
+      const remaining = Object.keys(state.sessions).filter(id => id !== sid);
+      if (remaining.length > 0) {
+        // last_active_at 기준 가장 최근 방으로 전환
+        const next = remaining.sort((a, b) =>
+          state.sessions[b].lastAccessedAt - state.sessions[a].lastAccessedAt
+        )[0];
+        store.dispatch(setActiveSession(next));
+      } else {
+        store.dispatch(setActiveSession(null));  // 빈 상태 + "새 채팅" 유도
+      }
+    }
+    showToast("채팅방이 삭제되었습니다");
+  },
 };
 ```
 
@@ -1282,6 +1309,87 @@ interface AppState {
 }
 ```
 
+### 10.5 방 전환 시 로딩 전략
+
+> AE가 방A → 방B로 전환할 때의 표준 패턴.
+> **REST = 히스토리 조회**, **WS = 새 메시지 수신** 역할 분담.
+
+```typescript
+// Redux store에 loaded 플래그를 두어 캐싱
+// (10.4 AppState.sessions[sessionId]에 loaded: boolean 추가)
+
+async function switchRoom(sessionId: string) {
+  const session = store.getState().sessions[sessionId];
+
+  // 1. 캐싱 확인 — 이미 불러온 방이면 API 호출 없이 바로 표시
+  if (!session?.loaded) {
+    // 2. REST로 메시지 히스토리 조회
+    const res = await fetch(
+      `/api/v1/chat/sessions/${sessionId}/messages?limit=50&offset=0`
+    );
+    const data = await res.json();
+    store.dispatch(setSessionHistory({
+      sessionId,
+      messages: data.messages,
+      loaded: true,
+    }));
+  }
+
+  // 3. 활성 세션 전환 (이후 step_preview, token_stream 등은 WS로 자동 수신)
+  store.dispatch(setActiveSession(sessionId));
+
+  // 4. 미읽음 카운트 초기화
+  store.dispatch(clearUnreadBadge(sessionId));
+
+  // ※ WS 구독은 전략 B(전체 구독)이므로 별도 subscribe 불필요
+  //    이미 user_id 기반으로 모든 세션 이벤트가 stream/hitl 채널에 들어옴
+}
+```
+
+**캐싱 정책:**
+- `loaded: false` → REST 호출 후 캐싱
+- `loaded: true` → 즉시 표시 (API 호출 없음)
+- 새 메시지가 WS로 들어오면 캐싱된 messages에 append
+
+**메모리 관리:**
+
+```typescript
+const MAX_CACHED_ROOMS = 10;        // 채팅방 제한(§14.1)과 동일
+const MAX_MESSAGES_PER_ROOM = 100;  // 방당 최대 캐싱 메시지 수
+
+// 방별 메시지 수 제한 — 새 메시지 append 시 오래된 것 evict
+function appendMessage(sessionId: string, message: any) {
+  const session = chatState[sessionId];
+  session.messages.push(message);
+
+  if (session.messages.length > MAX_MESSAGES_PER_ROOM) {
+    // 오래된 메시지 제거 — 최신 100개만 유지
+    session.messages = session.messages.slice(-MAX_MESSAGES_PER_ROOM);
+    session.hasOlderMessages = true;  // "이전 메시지 보기" 버튼 활성화
+  }
+}
+
+// 방 수 제한은 서버에서 이미 10개로 제한되므로 FE LRU evict 불필요
+// 단, 캐싱 상태는 비활성 방일수록 오래된 순으로 정리 가능
+function cleanupInactiveRooms() {
+  const rooms = Object.entries(chatState)
+    .sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt);
+
+  // 10개 초과 시 가장 오래된 것부터 messages만 비우고 loaded=false로
+  if (rooms.length > MAX_CACHED_ROOMS) {
+    const toEvict = rooms.slice(0, rooms.length - MAX_CACHED_ROOMS);
+    for (const [sid, _] of toEvict) {
+      chatState[sid].messages = [];
+      chatState[sid].loaded = false;  // 재방문 시 REST로 다시 로드
+    }
+  }
+}
+```
+
+**이전 메시지 조회:**
+- `hasOlderMessages === true`면 사용자가 "이전 메시지 보기" 클릭 시
+  `GET /api/v1/chat/sessions/{id}/messages?limit=50&offset=100` 호출하여 추가 로드
+
 ---
 
 ## 11. 보안
@@ -1307,6 +1415,163 @@ interface WsAuthSuccessMessage {
 | 연결 후 5초 내 `auth` 필수 | 초과 시 close(4401) |
 | `auth` 전 다른 메시지는 무시 | |
 | JWT 검증 실패 시 close(4403) | |
+
+### 11.2 채널 권한 검증 (Authorization)
+
+> **모든 수신 메시지에 대해 `session_id` 접근 권한을 서버에서 반드시 검증한다.**
+> user_id 기반 멀티플렉싱이지만, 악의적 클라이언트가 `{ session_id: "남의방" }` 메시지를
+> 보낼 수 있으므로 **session_id별 소유권 체크가 필수**.
+
+```python
+async def verify_session_access(user_id: str, session_id: str) -> bool:
+    """해당 AE가 해당 채팅방에 접근 권한이 있는지 DB 체크.
+
+    chat_sessions.user_id == user_id 인지 확인.
+    """
+    session = await get_chat_session(session_id)
+    return session is not None and session.user_id == user_id
+
+
+async def handle_stream_message(user_id: str, data: dict, manager):
+    """stream 채널 수신 메시지 처리 — 권한 검증 포함"""
+    msg_type = data.get("type")
+    session_id = data.get("session_id")
+
+    if not msg_type:
+        logger.warning("ws_missing_type", user_id=user_id)
+        return
+
+    # 권한 검증 — session_id가 있는 메시지는 반드시 소유권 체크
+    if session_id and not await verify_session_access(user_id, session_id):
+        await manager.send_to_user_stream(user_id, {
+            "type": "error",
+            "session_id": session_id,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "data": {
+                "code": "CHANNEL_ACCESS_DENIED",
+                "message": "해당 채팅방에 접근 권한이 없습니다.",
+            }
+        })
+        logger.warning("ws_unauthorized_session", user_id=user_id, session_id=session_id)
+        return
+
+    # 이후 정상 처리
+    ...
+```
+
+| 규칙 | 설명 |
+|------|------|
+| 모든 수신 메시지 | `session_id` 필드가 있으면 `verify_session_access()` 필수 |
+| 권한 없음 | `error` 이벤트 전송 (`CHANNEL_ACCESS_DENIED`) — 연결은 유지 |
+| 송신 메시지 | 서버가 생성하므로 별도 검증 불필요 (이미 권한 있는 세션의 이벤트만 전송) |
+
+### 11.3 메시지 입력 검증
+
+> 클라이언트가 보내는 WS 메시지는 **절대 그대로 신뢰하지 않는다.**
+> XSS 방지, 크기 제한, 형식 검증을 서버에서 수행한다.
+
+```python
+import html
+import re
+
+# 메시지 크기 제한
+MAX_WS_MESSAGE_BYTES = 1_048_576  # 1MB
+MAX_TEXT_FIELD_LENGTH = 10_000    # 텍스트 필드당 최대 길이
+
+UUID_PATTERN = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+
+
+def validate_ws_message(raw: bytes, data: dict) -> tuple[bool, str]:
+    """WS 메시지 검증 — 통과하면 (True, ''), 실패하면 (False, 에러메시지)"""
+    # 1. 크기 제한
+    if len(raw) > MAX_WS_MESSAGE_BYTES:
+        return False, "message exceeds 1MB limit"
+
+    # 2. 필수 필드
+    if "type" not in data:
+        return False, "missing type field"
+
+    # 3. session_id 형식 검증 (있는 경우)
+    session_id = data.get("session_id")
+    if session_id:
+        if not UUID_PATTERN.match(session_id.lower()):
+            return False, "invalid session_id format"
+
+    # 4. 텍스트 필드 XSS 이스케이프 + 길이 제한
+    payload = data.get("data", {})
+    if isinstance(payload, dict):
+        for key in ("comment", "value", "instruction", "reason"):
+            if key in payload and isinstance(payload[key], str):
+                if len(payload[key]) > MAX_TEXT_FIELD_LENGTH:
+                    return False, f"{key} exceeds {MAX_TEXT_FIELD_LENGTH} chars"
+                # XSS 방지 — HTML 이스케이프
+                payload[key] = html.escape(payload[key])
+
+    return True, ""
+```
+
+| 규칙 | 값 | 대응 |
+|------|---|------|
+| WS 단일 프레임 최대 크기 | 1MB | 초과 시 메시지 거부 + close(1009 `"message too big"`) |
+| 텍스트 필드 최대 길이 | 10,000자 | 초과 시 error 이벤트 반환 |
+| XSS 이스케이프 | `html.escape()` | 모든 문자열 사용자 입력에 적용 |
+| session_id 형식 | UUID v4 | 불일치 시 error 이벤트 반환 |
+| 알 수 없는 type | 무시 + 경고 로그 | 연결 유지 |
+
+### 11.4 Origin 검증 (CSRF 방지)
+
+> WebSocket은 CORS가 적용되지 않으므로, **서버 핸드셰이크 단계에서 Origin 헤더를 반드시 체크**한다.
+> 이걸 안 하면 다른 도메인에서 사용자 세션을 탈취하는 CSRF 공격에 노출된다.
+
+```python
+from fastapi import WebSocket, WebSocketException
+
+ALLOWED_ORIGINS = {
+    "https://adallpin.com",           # 프로덕션
+    "https://staging.adallpin.com",   # 스테이징
+    "http://localhost:3000",          # 로컬 개발
+    "http://localhost:5173",          # Vite 로컬 개발
+}
+
+@router.websocket("/ws/stream")
+async def stream_endpoint(
+    websocket: WebSocket,
+    user_id: str = Query(...),
+):
+    # Origin 검증 — accept() 전에 수행
+    origin = websocket.headers.get("origin")
+    if origin not in ALLOWED_ORIGINS:
+        logger.warning("ws_invalid_origin", origin=origin, user_id=user_id)
+        await websocket.close(code=4403, reason="invalid origin")
+        return
+
+    await websocket.accept()
+
+    # 이후 auth 처리 (§11.1)
+    ...
+```
+
+| 규칙 | 설명 |
+|------|------|
+| Origin 헤더 필수 | 없거나 `ALLOWED_ORIGINS`에 없으면 close(4403) |
+| 환경변수 관리 | `WS_ALLOWED_ORIGINS`로 배포 환경별 설정 주입 |
+| 로컬 개발 | `http://localhost:*` 허용 (프로덕션에서는 제거) |
+
+### 11.5 보안 체크리스트 (POC 필수)
+
+| # | 항목 | POC 적용 | 구현 위치 |
+|---|------|----------|-----------|
+| 1 | JWT 토큰 인증 | ✅ | §11.1 |
+| 2 | 채널 구독 권한 체크 | ✅ | §11.2 |
+| 3 | 메시지 입력 검증 (XSS, 크기) | ✅ | §11.3 |
+| 4 | Origin 검증 | ✅ | §11.4 |
+| 5 | WSS (TLS) | POC 배포 시 | 인프라 레벨 |
+| 5 | 채팅방 수 제한 (AE당 10개) | ✅ POC | DM_poc §14.1, IC_poc §2.1 |
+| 6 | 토큰 만료 후 재검증 | Phase 2 | — |
+| 7 | WS 연결 수 제한 | 멀티플렉싱으로 자동 (AE당 2개 고정) | §1.1 |
+| 8 | Rate limiting | Phase 2 | — |
 
 ---
 
