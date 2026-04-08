@@ -854,6 +854,22 @@ def trace_reducer(existing: list, new: list) -> list:
 
 ## 14. Validation Rules
 
+### 14.1 비즈니스 규칙
+
+| 규칙 | 값 | 카운트 기준 | 에러 코드 |
+|------|---|-------------|----------|
+| **AE당 채팅방 최대 개수** | **10개** | `chat_sessions` 테이블에서 해당 user_id의 **삭제되지 않은 모든 행** (status 무관 — created/running/paused/completed/failed/cancelled 전부 포함) | `CHAT_SESSION_LIMIT_EXCEEDED` |
+| 메시지 길이 | 1~10,000자 | — | `VALIDATION_INVALID_INPUT` |
+| HITL 타임아웃 | 1~30분 | — | `HITL_TIMEOUT` |
+
+> **채팅방 제한 정책 (POC):**
+> - 11번째 채팅방 생성 요청 시 즉시 거부 (자동 삭제 없음 — LRU 미적용)
+> - 사용자가 기존 채팅방을 명시적으로 DELETE한 후 새로 생성해야 함
+> - 동시 생성 race condition 방지: DB 트랜잭션 내에서 SELECT FOR UPDATE 또는
+>   `UNIQUE (user_id, slot_index)` 제약으로 atomic하게 처리
+
+### 14.2 Pydantic 검증
+
 ```python
 class AgentRunRequestSchema(BaseModel):
     """POC API 요청 검증"""

@@ -75,7 +75,29 @@ interface CreateChatSessionResponse {
     timestamp:  string;
   };
 }
+
+// 응답 400 — 채팅방 개수 제한 초과 (AE당 최대 10개)
+interface CreateChatSessionLimitErrorResponse {
+  success: false;
+  error: {
+    code:    "CHAT_SESSION_LIMIT_EXCEEDED";
+    message: "활성 채팅방이 10개를 초과했습니다. 기존 채팅방을 삭제 후 다시 시도해주세요.";
+    details: {
+      current: number;     // 현재 채팅방 수 (= 10)
+      max:     number;     // 제한 (10)
+    };
+  };
+  meta: {
+    request_id: string;
+    timestamp:  string;
+  };
+}
 ```
+
+> **카운트 정책 (DM_poc §14.1 참조):**
+> 해당 user_id의 `chat_sessions` 테이블 행 중 **삭제되지 않은 모든 행**을 카운트한다.
+> status 무관 — created/running/paused/completed/failed/cancelled 모두 포함.
+> 새 채팅방을 만들려면 기존 채팅방을 명시적으로 `DELETE`로 삭제해야 한다.
 
 ### 2.2 채팅방 목록 — `GET /api/v1/chat/sessions`
 
@@ -464,7 +486,7 @@ AgentState 완료 (response_result 채워짐)
 |----------|------------|-----------|
 | VALIDATION | 1000-1999 | `VALIDATION_INVALID_INPUT` |
 | AUTH | 2000-2999 | `AUTH_TOKEN_EXPIRED` |
-| SESSION | 3000-3999 | `SESSION_NOT_FOUND`, `SESSION_INVALID_STATE` |
+| SESSION | 3000-3999 | `SESSION_NOT_FOUND`, `SESSION_INVALID_STATE`, `CHAT_SESSION_LIMIT_EXCEEDED` |
 | PLAN | 4000-4999 | `PLAN_NOT_FOUND` |
 | EXECUTION | 5000-5999 | `EXECUTION_TODO_FAILED` |
 | HITL | 6000-6999 | `HITL_TIMEOUT`, `HITL_ALREADY_RESPONDED` |
