@@ -5,8 +5,8 @@
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
 | 진행상태 | 작업중 |
-| 버전 | v1.01 |
-| 최종 수정일 | 2026-04-03 |
+| 버전 | v1.03 |
+| 최종 수정일 | 2026-04-09 |
 
 ---
 
@@ -204,7 +204,7 @@ Planning이 생성하는 Todo 리스트의 구조:
             "id": "todo_001",
             "task": "삼성전자 네이버 리뷰 수집",
             "description": "최근 3개월 리뷰 100건 수집",
-            "agent": "data_analysis_agent",
+            "agent": "collection_agent",
             "tool": "naver_review_collector",
             "tool_params": {
                 "brand": "삼성전자",
@@ -219,7 +219,7 @@ Planning이 생성하는 Todo 리스트의 구조:
             "id": "todo_002",
             "task": "수집 데이터 텍스트 전처리",
             "description": "리뷰 텍스트 정제 및 토큰화",
-            "agent": "data_analysis_agent",
+            "agent": "preprocessing_agent",
             "tool": "text_preprocessor",
             "tool_params": {
                 "source_todo_id": "todo_001"
@@ -231,7 +231,7 @@ Planning이 생성하는 Todo 리스트의 구조:
         {
             "id": "todo_003",
             "task": "감성 분석 실행",
-            "agent": "data_analysis_agent",
+            "agent": "analysis_agent",
             "tool": "sentiment_analyzer",
             "tool_params": {
                 "source_todo_id": "todo_002",
@@ -448,10 +448,13 @@ plan, todos
 
 | Agent | 도메인 | 역할 |
 |-------|--------|------|
-| `data_analysis_agent` | 데이터/분석 | 데이터 수집, 전처리, ML/LLM 분석 |
-| `report_agent` | 보고서 | 분석 결과 종합, 인사이트 보고서, PDF 생성 |
+| `collection_agent` | 데이터 수집 | 채널별 데이터/성과 지표 수집, 요서 파싱 |
+| `preprocessing_agent` | 전처리 | 데이터 정규화 + 텍스트 클렌징 8단계 + KPI 계산 |
+| `analysis_agent` | 분석 | ML/LLM/인과분석/분석프레임워크 조합. POC-01~08 시나리오 |
+| `report_agent` | 보고서 | 분석 결과 종합 + LLM 스토리 구성 (POC-09) |
+| `pdf_agent` | 출력 | PDF 렌더링 전담 (차트 생성 + 템플릿 + 포맷 변환) |
 | `image_creation_agent` | 크리에이티브 | 광고 이미지 생성, 리사이징, 썸네일 |
-| `video_creation_agent` | 크리에이티브 | 스토리보드, 영상 프레임 이미지, 영상 편집 |
+| `video_creation_agent` | 크리에이티브 | 스토리보드 (POC) → 영상 제작 (3차) |
 
 > **각 Agent의 상세 기능은 에이전트 기능 정의서(2번)에서 정의한다.**
 
@@ -946,18 +949,18 @@ Agent → Tool 실행
 3. Planning Layer
    - Agent/Tool 카탈로그에서 매칭
    - 3개 Todo 생성:
-     ├── todo_001: data_analysis_agent / naver_review_collector
-     ├── todo_002: data_analysis_agent / text_preprocessor (depends: 001)
-     └── todo_003: data_analysis_agent / sentiment_analyzer (depends: 002)
+     ├── todo_001: collection_agent    / naver_review_collector
+     ├── todo_002: preprocessing_agent / text_preprocessor   (depends: 001)
+     └── todo_003: analysis_agent      / sentiment_analyzer  (depends: 002)
    - 의존 관계 검증: 순환 없음 ✓
    → plan, todos 저장
    │
    ▼
 4. Execution Layer (3회 루프)
    - 전략 결정: SEQUENTIAL (직렬 체인)
-   - Loop 1: todo_001 → data_analysis_agent → completed
-   - Loop 2: todo_002 → data_analysis_agent → completed
-   - Loop 3: todo_003 → data_analysis_agent → completed
+   - Loop 1: todo_001 → collection_agent    → completed
+   - Loop 2: todo_002 → preprocessing_agent → completed
+   - Loop 3: todo_003 → analysis_agent      → completed
    → execution_results 저장
    │
    ▼
@@ -1019,7 +1022,43 @@ Agent → Tool 실행
 
 ---
 
-## 9. 관련 명세서
+## 9. 단계별 로드맵 (POC → MVP → 자동화)
+
+> ADALLPIN 에이전트 기능 명세서(2026-04, POC 기준)에서 흡수.
+> 각 agent의 단계별 상세 범위는 `execution_agent_function_list_v0.5.md` 참조.
+
+### 9.1 단계 정의
+
+| 단계 | 명칭 | 핵심 목표 | 데이터 | 실행 방식 |
+|------|------|----------|-------|----------|
+| **1차** | POC | "이렇게 작동합니다" 시연 | mock 데이터 (블루밍글로우 목업) | 모든 화면 + 분석 로직 + 분석/생성까지 |
+| **2차** | MVP | 진짜 성과 데이터로 분석 | 실제 매체 API 4개 (네이버 SA / 메타 / 카카오 / 구글) | 실데이터 기반 ML 정확도 향상 |
+| **3차** | 자동화 | 분석 → 판단 → 집행 전 과정 | 외부 트렌드 + 요서 자동화 | 영상 제작 + 매체 자동 집행 |
+
+### 9.2 단계별 핵심 변화
+
+```
+1차 (POC)                      2차 (MVP)                      3차 (자동화)
+─────────                      ─────────                      ──────────────
+mock 데이터                  → 실제 API 4채널              → 외부 트렌드 + 요서 자동화
+규칙/통계 + LLM              → ML 정확도 향상              → 인과분석 본격 도입
+스토리보드까지 (영상 X)      → 영상 프레임 자동 생성       → 실제 영상 제작 (Runway/Sora)
+PDF 1종 출력                 → PPT/Excel 추가              → 인터랙티브 리포트 (HTML/Notion)
+HITL 모든 결정 마케터 확인   → 패턴 학습으로 자동 추천     → 매체 자동 집행 + HITL 최소화
+이미지 3가지 방향 생성       → 과거 성과 패턴 학습         → A/B 변형 자동 + 매체 업로드
+```
+
+### 9.3 POC 핵심 원칙
+
+- **데이터**: mock 데이터 (블루밍글로우 목업) — 실제 API는 2차에서
+- **실행**: 에이전트 채팅이 베이스 — 모든 액션은 채팅에서 시작
+- **자동화 범위**: 분석·생성까지만 — 매체 자동 집행은 3차에서
+- **HITL**: 모든 결과는 마케터 확인 후 적용
+- **목표**: 현업자에게 보여줄 수 있는 프로토타입
+
+---
+
+## 10. 관련 명세서
 
 | 명세서 | 위치 | 설명 |
 |--------|------|------|
@@ -1042,3 +1081,5 @@ Agent → Tool 실행
 | 버전 | 날짜 | 변경자 | 변경 내용 |
 |------|------|--------|----------|
 | v1.0 | 2026-03-31 | 도윤 | 초기 작성. 4-Layer + Manager 시스템 전체 구조 정의 |
+| v1.02 | 2026-04-09 | 도윤 | `data_analysis_agent`를 `collection_agent`/`preprocessing_agent`/`analysis_agent` 3개로 분리. Plan 예시, Agent 목록, 실행 흐름 예시 동기화 |
+| v1.03 | 2026-04-09 | 도윤 | ADALLPIN 기능 명세서 흡수. (1) `pdf_agent` 신설 → 7개 Agent로 확장. (2) `report_agent` 역할 축소 (분석 결과 종합 + LLM 스토리). (3) §9 단계별 로드맵(POC/MVP/자동화) 부록 추가. (4) 기존 §9 → §10로 이동 |
