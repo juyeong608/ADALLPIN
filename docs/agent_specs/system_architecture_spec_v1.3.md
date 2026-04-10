@@ -573,12 +573,12 @@ execution_results, cognitive_result
 1. 기존 Layer와 책임이 겹치지 않는가
 2. Hand-off 흐름에 어디에 삽입되는가
 3. State에 새 필드가 필요한가 → State 명세서 업데이트
-4. 라우팅 규칙이 변경되는가 → Orchestrator 수정
+4. 라우팅 규칙이 변경되는가 → system_graph 수정
 5. 관련 명세서(State, Interface Contract)를 업데이트했는가
 
 ---
 
-## 3. Orchestrator
+## 3. System Graph
 
 ### 3.1 그래프 구조
 
@@ -610,7 +610,7 @@ response  → END
 
 ```python
 @dataclass
-class OrchestratorConfig:
+class SystemGraphConfig:
     interrupt_before: list[str] = []    # HITL 중단 노드
     recursion_limit: int = 50           # 무한 루프 방지
     debug: bool = False
