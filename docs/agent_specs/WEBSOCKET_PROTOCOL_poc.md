@@ -1,6 +1,6 @@
 # WebSocket Protocol Specification — ADALLPIN POC
 
-**Version**: 1.0 | **Date**: 2026-04-06 | **Status**: Active — POC
+**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [WEBSOCKET_PROTOCOL.md](WEBSOCKET_PROTOCOL.md) (v3.2)
@@ -150,6 +150,47 @@ ws://host/ws/stream?user_id=550e8400-e29b-41d4-a716-446655440000
 4. 사용자에게 현재까지의 step_preview + 중간 결과 표시
 5. `control_resume` 수신 시 다음 Todo부터 이어서 실행
 
+### 2.4 화면 컨텍스트 전달 (Client → Server)
+
+> 화면의 버튼 클릭이 채팅을 열고 컨텍스트를 자동 전달하는 구조.
+> 일반 채팅 메시지(`send_message`)와 별도 타입으로 분리 — cognitive_node에서 별도 핸들러로 처리.
+
+```json
+{
+  "type": "screen_context",
+  "session_id": "session_001",
+  "data": {
+    "from_screen": "소재분석",
+    "action": "소재_교체_요청",
+    "target": "M-04",
+    "context_data": {
+      "campaign_id": "camp_001",
+      "creative_id": "cr_042",
+      "current_ctr": 1.2,
+      "period": "2026-03-01~2026-03-31"
+    },
+    "client": "블루밤글로우",
+    "user": "김대한"
+  }
+}
+```
+
+**필드 설명:**
+
+| 필드 | 타입 | 필수 | 설명 |
+|------|------|------|------|
+| `from_screen` | string | O | 트리거한 화면 ("소재분석", "대시보드", "트렌드분석", "비용최적화", "리포트") |
+| `action` | string | O | 수행 요청 ("소재_교체_요청", "리포트_생성", "AI_소재_생성_시작" 등) |
+| `target` | string | X | 대상 ID (소재 ID, 캠페인 ID 등) |
+| `context_data` | object | O | 화면별 맥락 정보 (캠페인/소재/기간 등) |
+| `client` | string | O | 광고주명 |
+| `user` | string | O | AE 이름 |
+
+**처리 흐름:**
+1. FE: 화면 버튼 클릭 → 채팅 패널 열림 + `screen_context` 메시지 전송
+2. BE: cognitive_node가 `user_input` + `screen_context`를 함께 받아 의도 해석
+3. BE: `screen_context.action`과 `context_data`를 기반으로 적합한 에이전트/시나리오 선택
+
 ---
 
 ## 3. 채널 2: HITL 제어 채널 (`ws/hitl`)
@@ -236,7 +277,7 @@ interface BaseMessage {
   "timestamp": "2026-04-06T10:00:02Z",
   "data": {
     "layer": "cognitive",
-    "result": { "agent": "data_analysis_agent", "confidence": 0.92 },
+    "result": { "agent": "collection_agent", "confidence": 0.92 },
     "duration_ms": 1200,
     "next_layer": "planning"
   }

@@ -1,6 +1,6 @@
 # Interface Contract — ADALLPIN POC
 
-**Version**: 1.0 | **Date**: 2026-04-06 | **Status**: Active — POC
+**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) (v3.2)
@@ -20,6 +20,7 @@
 9. [AgentState Contract](#9-agentstate-contract)
 10. [Error Contract](#10-error-contract)
 11. [Validation Rules](#11-validation-rules)
+12. [화면-에이전트 연결 매트릭스](#12-화면-에이전트-연결-매트릭스)
 
 ---
 
@@ -527,11 +528,37 @@ interface ErrorResponse {
 
 ---
 
+## 12. 화면-에이전트 연결 매트릭스
+
+> FE 화면의 버튼/트리거가 어떤 에이전트를 호출하는지 정의합니다.
+> 채팅 시작 시 `screen_context` 메시지(WS §2.4)로 컨텍스트가 전달되며,
+> cognitive_node가 아래 매핑을 기반으로 적합한 에이전트/시나리오를 선택합니다.
+
+| 화면 | 버튼/트리거 | 호출 에이전트 | 핵심 시나리오 |
+|------|------------|--------------|--------------|
+| 대시보드 | 매일 자동 업데이트 | collection + preprocessing + analysis | 전체 파이프라인 정기 실행 |
+| 대시보드 | "상세 분석 보기" | analysis_agent | POC-01, POC-06 |
+| ROAS분석 | "상세 분석 시작" | analysis_agent | POC-01 |
+| 소재분석 | "AI 소재 생성 시작" | analysis + image_creation | POC-02, POC-05 + 이미지 생성 |
+| 소재분석 | "A/B 테스트 시작" | analysis_agent | POC-03 |
+| 소재분석 | "영상 스토리보드" | analysis + video_creation | POC-02 + 스토리보드 |
+| 트렌드분석 | "소재 기획 시작" | analysis + image_creation | POC-07, POC-08 + 이미지 생성 |
+| 비용최적화 | "AI 예산 재배분 승인" | analysis_agent | POC-01, POC-04 |
+| 비용최적화 | "무의미 키워드 중지" | analysis_agent | POC-04 |
+| 리포트 | "생성" 버튼 | report + pdf | POC-09 + PDF 렌더링 |
+| 채팅 | 자유 대화 | 전체 (Planning이 결정) | — |
+
+> **참고**: 전체 화면-에이전트 매핑은 ADALLPIN_에이전트_기능명세서.md §9 참조.
+> 위 매트릭스는 POC 범위의 핵심 트리거만 요약한 것입니다.
+
+---
+
 ## Change Log
 
 | 버전 | 날짜 | 변경 내용 |
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
+| 1.1 | 2026-04-10 | §12 화면-에이전트 연결 매트릭스 추가 |
 
 ---
 

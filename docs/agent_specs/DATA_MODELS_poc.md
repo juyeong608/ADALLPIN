@@ -1,9 +1,9 @@
 # Data Models Specification — ADALLPIN POC
 
-**Version**: 1.0 | **Date**: 2026-04-06 | **Status**: Active — POC
+**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
 **기준 문서**: [DATA_MODELS.md](DATA_MODELS.md) (v3.2), [Graph State 명세서](../main_gratph_state_명세서_260401.md), [ERD v2](../ADALLPIN_ERD_v2.md)
 
-> **POC 범위**: data_analysis_agent, image_creation_agent, video_creation_agent, 공유 Tool
+> **POC 범위**: collection_agent, preprocessing_agent, analysis_agent, report_agent, pdf_agent, image_creation_agent, video_creation_agent, 공유 Tool
 > **제외**: fallback, fail 재시도, 실시간 모니터링 (anomaly_detector), SWARM/CYCLIC 전략
 
 ---
@@ -40,7 +40,7 @@ ADALLPIN POC의 AI 에이전트 파이프라인 데이터 모델을 정의합니
 
 | 항목 | Full (v3.2) | POC |
 |------|-------------|-----|
-| Agent/Tool | AdallpinTool 9종 (추상) | 4 Agent + 23 Tool (구체) |
+| Agent/Tool | AdallpinTool 9종 (추상) | 7 Agent + 34 Tool (구체) |
 | Fallback | 있음 | **없음** |
 | Fail 재시도 | in_progress 내부 retry | **없음 — 즉시 failed (final)** |
 | 실시간 모니터링 | anomaly_detector 24h | **없음** |
@@ -60,8 +60,12 @@ ADALLPIN POC의 AI 에이전트 파이프라인 데이터 모델을 정의합니
 from enum import Enum
 
 class PocAgent(str, Enum):
-    """POC 에이전트 — 4종"""
-    DATA_ANALYSIS   = "data_analysis_agent"
+    """POC 에이전트 — 7종"""
+    COLLECTION      = "collection_agent"        # ← data_analysis 분리
+    PREPROCESSING   = "preprocessing_agent"     # ← data_analysis 분리
+    ANALYSIS        = "analysis_agent"          # ← data_analysis 분리
+    REPORT          = "report_agent"            # ← enum에 명시 추가
+    PDF             = "pdf_agent"               # ← v0.5 신설
     IMAGE_CREATION  = "image_creation_agent"
     VIDEO_CREATION  = "video_creation_agent"
     SHARED          = "shared"
@@ -71,37 +75,69 @@ class PocAgent(str, Enum):
 
 ```python
 class PocTool(str, Enum):
-    """POC Tool — 23종"""
-    # === data_analysis_agent ===
-    # 수집 (4)
+    """POC Tool — 34종"""
+    # === collection_agent (4) ===
     NAVER_COLLECTOR      = "naver_collector"
     YOUTUBE_COLLECTOR    = "youtube_collector"
     NAVER_ADS_COLLECTOR  = "naver_ads_collector"
     META_ADS_COLLECTOR   = "meta_ads_collector"
-    # 전처리 (5)
-    TEXT_PREPROCESSOR    = "text_preprocessor"
-    EMOJI_HANDLER        = "emoji_handler"
-    FORMAT_NORMALIZER    = "format_normalizer"
-    KPI_FORMAT_PARSER    = "kpi_format_parser"
-    TEXT_TOKENIZER       = "text_tokenizer"
-    # ML (2)
-    KEYWORD_EXTRACTOR    = "keyword_extractor"
-    TREND_DETECTOR       = "trend_detector"
-    # LLM (2)
-    INSIGHT_EXTRACTOR    = "insight_extractor"
-    ML_ANALYSIS_REPORTER = "ml_analysis_reporter"
-    # 보고서 (1)
-    PDF_CONVERTER        = "pdf_converter"
 
-    # === image_creation_agent ===
+    # === preprocessing_agent (15) ===
+    # 텍스트 클렌징 8단계
+    TEXT_PREPROCESSOR        = "text_preprocessor"
+    EMOJI_HANDLER            = "emoji_handler"
+    REPEAT_CHAR_NORMALIZER   = "repeat_char_normalizer"    # 신규
+    HTML_URL_STRIPPER        = "html_url_stripper"          # 신규
+    SPONSORED_DETECTOR       = "sponsored_detector"         # 신규
+    LENGTH_FILTER            = "length_filter"              # 신규
+    DUPLICATE_DETECTOR       = "duplicate_detector"         # 신규
+    LANGUAGE_DETECTOR        = "language_detector"          # 신규
+    SPELL_NORMALIZER         = "spell_normalizer"           # 신규 (배치 적용)
+    # 데이터 전처리
+    FORMAT_NORMALIZER        = "format_normalizer"
+    KPI_FORMAT_PARSER        = "kpi_format_parser"
+    KPI_CALCULATOR           = "kpi_calculator"             # 신규
+    TEXT_TOKENIZER           = "text_tokenizer"
+    PII_MASKER               = "pii_masker"                 # 신규
+
+    # === analysis_agent (10) ===
+    KEYWORD_EXTRACTOR        = "keyword_extractor"
+    TREND_DETECTOR           = "trend_detector"
+    SENTIMENT_ANALYZER       = "sentiment_analyzer"
+    INSIGHT_EXTRACTOR        = "insight_extractor"
+    ML_ANALYSIS_REPORTER     = "ml_analysis_reporter"
+    # POC 시나리오용 (잠정 명칭 — 카탈로그 확정 시 변경 가능)
+    KPI_ANOMALY_DETECTOR     = "kpi_anomaly_detector"       # POC-01
+    FREQUENCY_ANALYZER       = "frequency_analyzer"         # POC-02
+    CTR_TREND_ANALYZER       = "ctr_trend_analyzer"         # POC-02
+    AB_TEST_RUNNER           = "ab_test_runner"             # POC-03
+    KEYWORD_FILTER           = "keyword_filter"             # POC-04
+    CAUSE_ESTIMATOR          = "cause_estimator"            # POC-04
+    CREATIVE_QUALITY_SCORER  = "creative_quality_scorer"    # POC-05 (Vision LLM)
+    MOVING_AVERAGE_FORECASTER = "moving_average_forecaster" # POC-06
+    KPI_INSIGHT_GENERATOR    = "kpi_insight_generator"      # POC-01~08 공통
+    SUMMARY_GENERATOR        = "summary_generator"          # POC-01~08 공통
+
+    # === report_agent (4) ===
+    INSIGHT_SYNTHESIZER      = "insight_synthesizer"
+    REPORT_WRITER            = "report_writer"
+    REPORT_SECTION_PLANNER   = "report_section_planner"
+    # summary_generator는 analysis_agent에서 정의, report_agent도 공유 사용
+
+    # === pdf_agent (3) ===
+    CHART_GENERATOR          = "chart_generator"
+    TEMPLATE_SELECTOR        = "template_selector"
+    PDF_CONVERTER            = "pdf_converter"              # ← data_analysis에서 이동
+
+    # === image_creation_agent (3) ===
     AD_PROMPT_GENERATOR  = "ad_prompt_generator"
     AD_IMAGE_GENERATOR   = "ad_image_generator"
     SLOGAN_GENERATOR     = "slogan_generator"
 
-    # === video_creation_agent ===
+    # === video_creation_agent (1) ===
     STORYBOARD_PLANNER   = "storyboard_planner"
 
-    # === 공유 Tool ===
+    # === 공유 Tool (5) ===
     IMAGE_RESIZER             = "image_resizer"
     THUMBNAIL_CREATOR         = "thumbnail_creator"
     FORMAT_CONVERTER          = "format_converter"
@@ -113,28 +149,86 @@ class PocTool(str, Enum):
 
 ```python
 TOOL_GROUP: Dict[str, str] = {
+    # collection_agent
     "naver_collector": "수집", "youtube_collector": "수집",
     "naver_ads_collector": "성과수집", "meta_ads_collector": "성과수집",
+    # preprocessing_agent — 텍스트 클렌징
     "text_preprocessor": "전처리", "emoji_handler": "전처리",
+    "repeat_char_normalizer": "전처리", "html_url_stripper": "전처리",
+    "sponsored_detector": "전처리", "length_filter": "전처리",
+    "duplicate_detector": "전처리", "language_detector": "전처리",
+    "spell_normalizer": "전처리",
+    # preprocessing_agent — 데이터 전처리
     "format_normalizer": "전처리", "kpi_format_parser": "전처리",
-    "text_tokenizer": "전처리",
+    "kpi_calculator": "전처리", "text_tokenizer": "전처리",
+    "pii_masker": "전처리",
+    # analysis_agent
     "keyword_extractor": "ML", "trend_detector": "ML",
+    "sentiment_analyzer": "ML",
     "insight_extractor": "LLM", "ml_analysis_reporter": "LLM",
-    "pdf_converter": "보고서",
+    "kpi_anomaly_detector": "분석", "frequency_analyzer": "분석",
+    "ctr_trend_analyzer": "분석", "ab_test_runner": "분석",
+    "keyword_filter": "분석", "cause_estimator": "분석",
+    "creative_quality_scorer": "분석", "moving_average_forecaster": "분석",
+    "kpi_insight_generator": "분석", "summary_generator": "분석",
+    # report_agent
+    "insight_synthesizer": "보고서", "report_writer": "보고서",
+    "report_section_planner": "보고서",
+    # pdf_agent
+    "chart_generator": "PDF", "template_selector": "PDF",
+    "pdf_converter": "PDF",
+    # image_creation_agent
     "ad_prompt_generator": "이미지", "ad_image_generator": "이미지",
     "slogan_generator": "슬로건",
+    # video_creation_agent
     "storyboard_planner": "영상",
+    # 공유
     "image_resizer": "공유", "thumbnail_creator": "공유",
     "format_converter": "공유", "brand_guideline_analyzer": "공유",
     "brand_safety_checker": "공유",
 }
 
 AGENT_TOOLS: Dict[str, List[str]] = {
-    "data_analysis_agent": [
-        "naver_collector", "youtube_collector", "naver_ads_collector", "meta_ads_collector",
-        "text_preprocessor", "emoji_handler", "format_normalizer", "kpi_format_parser",
-        "text_tokenizer", "keyword_extractor", "trend_detector",
-        "insight_extractor", "ml_analysis_reporter", "pdf_converter",
+    "collection_agent": [
+        "naver_collector", "youtube_collector",
+        "naver_ads_collector", "meta_ads_collector",
+        # 2차 추가: tiktok_collector, oliveyoung_collector, brief_parser
+    ],
+    "preprocessing_agent": [
+        # 텍스트 클렌징 8단계
+        "text_preprocessor", "emoji_handler",
+        "repeat_char_normalizer", "html_url_stripper",
+        "sponsored_detector", "length_filter",
+        "duplicate_detector", "language_detector",
+        "spell_normalizer",
+        # 데이터 전처리
+        "format_normalizer", "kpi_format_parser", "kpi_calculator",
+        "text_tokenizer", "pii_masker",
+    ],
+    "analysis_agent": [
+        "keyword_extractor", "trend_detector",
+        "sentiment_analyzer",
+        "insight_extractor", "ml_analysis_reporter",
+        # POC 시나리오용 신규 Tool (잠정 명칭)
+        "kpi_anomaly_detector",
+        "frequency_analyzer", "ctr_trend_analyzer",
+        "ab_test_runner",
+        "keyword_filter", "cause_estimator",
+        "creative_quality_scorer",        # Vision LLM
+        "moving_average_forecaster",
+        "kpi_insight_generator",
+        "summary_generator",
+    ],
+    "report_agent": [
+        "insight_synthesizer",
+        "report_writer",
+        "report_section_planner",
+        "summary_generator",
+    ],
+    "pdf_agent": [
+        "chart_generator",
+        "template_selector",
+        "pdf_converter",
     ],
     "image_creation_agent": [
         "ad_prompt_generator", "ad_image_generator", "slogan_generator",
@@ -158,10 +252,12 @@ class ToolType(str, Enum):
     SUBGRAPH  = "subgraph"    # LangGraph 서브그래프 (내부 상태 보유)
 
 TOOL_TYPE_MAP: Dict[str, str] = {
+    # collection_agent — 외부 API 연동이므로 subgraph
     "naver_collector": "subgraph", "youtube_collector": "subgraph",
     "naver_ads_collector": "subgraph", "meta_ads_collector": "subgraph",
+    # 공유 — 브랜드 분석은 subgraph
     "brand_guideline_analyzer": "subgraph", "brand_safety_checker": "subgraph",
-    # 나머지 전부 "tool"
+    # 나머지 전부 "tool" (preprocessing, analysis, report, pdf, image, video)
 }
 ```
 
@@ -947,7 +1043,8 @@ Table long_term_memories {
 - [WEBSOCKET_PROTOCOL_poc.md](WEBSOCKET_PROTOCOL_poc.md) — POC WebSocket 프로토콜
 - [Graph State 명세서](../main_gratph_state_명세서_260401.md) — AgentState 기준
 - [ERD v2](../ADALLPIN_ERD_v2.md) — DB 스키마
+- [MOCK_DATA_SPEC_poc.md](MOCK_DATA_SPEC_poc.md) — POC Mock 데이터 스키마 (블루밤글로우 4채널 RAW, 정규화 매핑, KPI 공식 등)
 
 ---
 
-*Last Updated: 2026-04-06 | Version 1.0 — POC 초판. 4 Agent + 23 Tool, 멀티채팅세션, 메모리, 중간미리보기*
+*Last Updated: 2026-04-10 | Version 1.1 — Agent 7종 재편 (data_analysis → collection/preprocessing/analysis 분리, report/pdf 분리), Tool 34종 확장, mock 데이터 스키마 참조 추가*
