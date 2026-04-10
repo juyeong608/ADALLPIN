@@ -313,7 +313,10 @@ cognitive_result (Intent)
 │    - 순환 의존성 없는가 (DFS)                         │
 │    - 고아 Todo 없는가 (의존 대상이 삭제된 경우)         │
 │                                                     │
-│  3-3. 논리 검증                                      │
+│  3-3. 논리 검증 (agent 기반 순서)                      │
+│    - 수집(0) → 전처리(1) → 분석(2) → 보고서(3) → PDF(4)│
+│    - 이미지/영상은 분석과 동일 레벨(2) 또는 분석 이후(3) │
+│      (depends_on이 있으면 DAG 검증이 순서 보장)         │
 │    - 전처리 Todo가 수집 Todo보다 뒤에 있는가           │
 │    - 분석 Todo가 전처리 Todo보다 뒤에 있는가           │
 │    - 보고서/이미지 Todo가 분석 Todo보다 뒤에 있는가     │
@@ -928,6 +931,49 @@ Agent → Tool 실행
 결과 반환
 ```
 
+### 7.3 ToolRegistry 인터페이스 (v1.03 추가)
+
+> 코드 위치: `backend/app/dream_agent/tools/registry.py`
+> 카탈로그 위치: `backend/app/dream_agent/tools/catalog/` (YAML 재귀 스캔)
+
+```python
+from app.dream_agent.tools.registry import get_registry
+
+registry = get_registry()  # 싱글톤
+```
+
+**주요 메서드:**
+
+| 메서드 | 반환 | 용도 | 소비자 |
+|--------|------|------|--------|
+| `get_all()` | `list[ToolSpec]` | 전체 Tool 목록 | Planning Step 2 (LLM에 카탈로그 주입) |
+| `get(name)` | `ToolSpec \| None` | 이름으로 Tool 조회 | Execution (Tool 유효성 검증) |
+| `get_by_category(category)` | `list[ToolSpec]` | 카테고리별 필터 | Planning (도메인별 Tool 후보) |
+| `get_for_domain(domain)` | `list[ToolSpec]` | 도메인별 Tool 후보 | Cognitive (추천 Tool) |
+| `import_tool(name)` | `type` | Python 클래스 동적 import | Execution Supervisor |
+| `exists(name)` | `bool` | 존재 여부 | Planning Step 3 (구조 검증) |
+
+**ToolSpec 필드** (Planning LLM에 주입 시 사용):
+
+| 필드 | 타입 | 용도 |
+|------|------|------|
+| `name` | `str` | Tool 고유 식별자 |
+| `description` | `str` | LLM이 Tool 선택 시 참조하는 설명 |
+| `category` | `ToolCategory` | data / analysis / content / ops |
+| `parameters` | `list[ToolParameter]` | 파라미터 목록 (name, type, required, description) |
+| `produces` | `list[str]` | 산출물 키 (다음 Tool이 참조 가능) |
+| `requires_approval` | `bool` | HITL 승인 필요 여부 |
+| `timeout_sec` | `int` | 타임아웃 (초) |
+
+**컨벤션 기반 자동 매핑** (YAML → Python):
+```
+catalog/collection/naver_collector.yaml
+  → app.dream_agent.tools.collection.naver_collector.NaverCollector
+```
+- YAML 경로의 `catalog/` 제거 → Python import 경로
+- 클래스명 = 파일명 PascalCase
+- `executor` 필드 명시 시 해당 경로 사용, 생략 시 자동 추론
+
 ---
 
 ## 8. 실행 흐름 예시
@@ -1083,3 +1129,4 @@ HITL 모든 결정 마케터 확인   → 패턴 학습으로 자동 추천     
 | v1.0 | 2026-03-31 | 도윤 | 초기 작성. 4-Layer + Manager 시스템 전체 구조 정의 |
 | v1.02 | 2026-04-09 | 도윤 | `data_analysis_agent`를 `collection_agent`/`preprocessing_agent`/`analysis_agent` 3개로 분리. Plan 예시, Agent 목록, 실행 흐름 예시 동기화 |
 | v1.03 | 2026-04-09 | 도윤 | ADALLPIN 기능 명세서 흡수. (1) `pdf_agent` 신설 → 7개 Agent로 확장. (2) `report_agent` 역할 축소 (분석 결과 종합 + LLM 스토리). (3) §9 단계별 로드맵(POC/MVP/자동화) 부록 추가. (4) 기존 §9 → §10로 이동 |
+| v1.04 | 2026-04-10 | 도윤 | (1) §2.3 논리 검증에 전체 7 agent 순서(image/video 포함) 추가. (2) §7.3 ToolRegistry 인터페이스 명세 신설 (메서드/ToolSpec 필드/컨벤션 기반 매핑). (3) §3 Orchestrator → System Graph 리네임 + OrchestratorConfig → SystemGraphConfig |

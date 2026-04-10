@@ -5,8 +5,8 @@
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
 | 진행상태 | 작업중 |
-| 버전 | v1.0 |
-| 최종 수정일 | 2026-04-01 |
+| 버전 | v1.1 |
+| 최종 수정일 | 2026-04-10 |
 | State 클래스 | `AgentState` (TypedDict) |
 | 코드 위치 | `backend/app/dream_agent/states/agent_state.py` |
 | Reducer 위치 | `backend/app/dream_agent/states/reducers.py` |
@@ -47,6 +47,102 @@
 | `trace` | `Annotated[list, trace_reducer]` | `trace_reducer` | `[]` | - | 로그 없음 | 실행 트레이스 (append-only, 최대 200개) |
 
 > **LWW** = Last Write Wins. Reducer가 없는 필드는 마지막으로 쓴 값이 이긴다.
+
+---
+
+## 2.1 Planning 산출물 하위 구조 (v1.1 추가)
+
+> Planning Layer가 state에 쓰는 3개 필드(`plan`, `todos`, `planning_result`)의 내부 구조를 정의한다.
+> 산출물은 3종: Execution용(todos), 시각화용(plan.visualization), 문서용(planning_result.generation_trace).
+
+### `plan` 필드 하위 구조
+
+```python
+plan: dict = {
+    # 기존 (v1.0)
+    "plan_id": str,                    # Plan UUID
+    "intent_summary": str,             # "블루밍글로우 네이버 리뷰 감성 분석"
+    "todos": list[dict],               # TodoItem 리스트 (todos 필드와 동기화)
+    "dependency_graph": dict[str, list[str]],  # todo_id → [depends_on_ids]
+    "strategy": str,                   # "sequential" | "parallel" | ...
+    "estimated_duration_sec": int,
+    "mermaid_diagram": str,            # Mermaid 다이어그램 문자열
+
+    # 추가 (v1.1) — 시각화용
+    "visualization": {
+        "summary": str,                # 한줄 요약
+        "total_steps": int,
+        "estimated_duration_sec": int,
+        "strategy": str,
+        "steps": [
+            {
+                "step": int,                   # 1-based
+                "label": str,                  # "데이터 수집"
+                "description": str,            # "네이버에서 블루밍글로우 리뷰 수집"
+                "agent": str,                  # "수집 에이전트" (한국어 표시명)
+                "tool": str,                   # "naver_collector"
+                "depends_on_steps": list[int], # [1, 2] (step 번호 참조)
+                "requires_approval": bool,
+            },
+        ],
+        "mermaid_diagram": str,
+    },
+}
+```
+
+### `planning_result` 필드 하위 구조
+
+```python
+planning_result: dict = {
+    # 기존 (v1.0)
+    "plan_id": str,
+    "version": int,
+    "requires_approval": bool,
+    "approved_by": str | None,
+    "approved_at": str | None,
+
+    # 추가 (v1.1) — 문서/감사용
+    "generation_trace": {
+        "step1_macro_plan": {
+            "input": str,           # Intent 요약
+            "output": list[str],    # ["데이터 수집", "전처리", "감성 분석"]
+            "duration_ms": int,
+        },
+        "step2_todo_decomposition": {
+            "input": str,           # "3개 큰 단위 + ToolRegistry 카탈로그"
+            "output": str,          # "TodoItem N개"
+            "duration_ms": int,
+        },
+        "step3_validation": {
+            "structural": bool,
+            "dag": bool,
+            "logical": bool,
+            "retries": int,         # 재생성 횟수 (0~2)
+            "duration_ms": int,
+        },
+    },
+    "tool_selection_reason": dict[str, str],  # tool_name → 선택 근거
+}
+```
+
+### `todos` 필드 — `agent` 필드 추가 (v1.1)
+
+> TodoItem에 `agent: str` 필드가 추가됨. 어떤 실행 에이전트에 라우팅할지 명시.
+> 상세 필드 정의는 DATA_MODELS_poc.md §6.1 참조.
+
+```python
+# 예시
+{
+    "id": "uuid",
+    "task": "네이버 리뷰 수집",
+    "agent": "collection_agent",       # ← v1.1 추가
+    "tool": "naver_collector",
+    "tool_params": {"brand": "블루밍글로우", "period": "30d"},
+    "depends_on": [],
+    "priority": 1,
+    "status": "pending",
+}
+```
 
 ---
 
@@ -318,3 +414,4 @@ response_node:
 | 버전 | 날짜 | 변경자 | 변경 내용 |
 |------|------|--------|----------|
 | v1.0 | 2026-04-01 | 도윤 | 초기 작성. 현재 코드 기반 AgentState 명세 |
+| v1.1 | 2026-04-10 | 도윤 | §2.1 신설: Planning 산출물 하위 구조 (plan.visualization, planning_result.generation_trace, planning_result.tool_selection_reason). TodoItem에 agent 필드 추가 명시 |
