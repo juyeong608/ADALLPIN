@@ -39,7 +39,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     setup_logging()
 
     # Note: Checkpointer is now managed per-request via context manager
-    # See: orchestrator/checkpointer.py
+    # See: system_graph/checkpointer.py
 
     yield
 

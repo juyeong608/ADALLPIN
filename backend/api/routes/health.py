@@ -13,7 +13,7 @@ from api.schemas.response import HealthDetailResponse, HealthResponse
 from api.websocket import get_connection_manager
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.dream_agent.orchestrator import get_checkpointer
+from app.dream_agent.system_graph import get_checkpointer
 
 router = APIRouter(prefix="/health", tags=["Health"])
 logger = get_logger(__name__)

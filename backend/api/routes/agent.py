@@ -15,7 +15,7 @@ from api.schemas.response import AgentRunAsyncResponse, AgentRunResponse
 from api.websocket import get_connection_manager
 from app.core.errors import AgentError
 from app.core.logging import get_logger
-from app.dream_agent.orchestrator import get_agent
+from app.dream_agent.system_graph import get_agent
 from app.dream_agent.states.agent_state import create_initial_state
 from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
 
