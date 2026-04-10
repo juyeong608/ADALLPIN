@@ -12,9 +12,9 @@ from langgraph.graph.state import CompiledStateGraph
 from app.core.logging import get_logger
 from app.dream_agent.cognitive.cognitive_node import cognitive_node
 from app.dream_agent.execution.execution_node import execution_node
-from app.dream_agent.orchestrator.checkpointer import get_checkpointer
-from app.dream_agent.orchestrator.config import OrchestratorConfig, default_config
-from app.dream_agent.orchestrator.router import (
+from app.dream_agent.system_graph.checkpointer import get_checkpointer
+from app.dream_agent.system_graph.config import SystemGraphConfig, default_config
+from app.dream_agent.system_graph.router import (
     route_after_cognitive,
     route_after_execution,
     route_after_planning,
@@ -26,11 +26,11 @@ from app.dream_agent.states.agent_state import AgentState
 logger = get_logger(__name__)
 
 
-def build_graph(config: OrchestratorConfig = default_config) -> StateGraph:
+def build_graph(config: SystemGraphConfig = default_config) -> StateGraph:
     """StateGraph 빌드
 
     Args:
-        config: 오케스트레이터 설정
+        config: 시스템 그래프 설정
 
     Returns:
         빌드된 StateGraph (컴파일 전)
@@ -87,13 +87,13 @@ def build_graph(config: OrchestratorConfig = default_config) -> StateGraph:
 
 
 async def create_agent(
-    config: OrchestratorConfig = default_config,
+    config: SystemGraphConfig = default_config,
     checkpointer: Any = None,
 ) -> CompiledStateGraph:
     """컴파일된 에이전트 생성
 
     Args:
-        config: 오케스트레이터 설정
+        config: 시스템 그래프 설정
         checkpointer: 외부에서 전달된 checkpointer (선택)
 
     Returns:

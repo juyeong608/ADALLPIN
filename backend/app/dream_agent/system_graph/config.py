@@ -1,4 +1,4 @@
-"""Orchestrator Configuration
+"""System Graph Configuration
 
 Graph 설정 및 interrupt points 정의
 """
@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class OrchestratorConfig:
-    """오케스트레이터 설정"""
+class SystemGraphConfig:
+    """시스템 그래프 설정"""
 
     # Interrupt points (HITL)
     interrupt_before: list[str] = field(
@@ -30,4 +30,4 @@ class OrchestratorConfig:
 
 
 # Default config singleton
-default_config = OrchestratorConfig()
+default_config = SystemGraphConfig()
