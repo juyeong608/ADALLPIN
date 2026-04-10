@@ -1,0 +1,31 @@
+﻿상품ID,카테고리,상품명,가격(원),출시일,주요성분,타겟,상태,상품이미지URL,판매가격대,월판매량
+SKC-001,스킨케어,블루밍 히알루론 토너,28000,2023-03-01,"히알루론산, 판테놀",20대 여성,판매중,https://cdn.bloomingglow.com/products/skc-001.jpg,중가,2185
+SKC-002,스킨케어,글로우 비타민C 세럼,42000,2023-06-15,"비타민C, 나이아신아마이드",20~30대,판매중,https://cdn.bloomingglow.com/products/skc-002.jpg,프리미엄,327
+SKC-003,스킨케어,리페어 CICA 크림,35000,2023-09-01,"시카, 마데카소사이드",민감성 피부,판매중,https://cdn.bloomingglow.com/products/skc-003.jpg,중가,2880
+SKC-004,스킨케어,딥 모이스처 앰플,48000,2024-01-10,"세라마이드, 스쿠알란",건성 피부,판매중,https://cdn.bloomingglow.com/products/skc-004.jpg,프리미엄,3052
+SKC-005,스킨케어,포어 타이트닝 에센스,38000,2024-04-01,"BHA, 녹차추출물",복합성 피부,판매중,https://cdn.bloomingglow.com/products/skc-005.jpg,중가,687
+SKC-006,스킨케어,로즈 글로우 미스트,22000,2024-07-01,"다마스크로즈, 히알루론산",전 피부,판매중,https://cdn.bloomingglow.com/products/skc-006.jpg,저가,248
+SKC-007,스킨케어,레티놀 0.3 나이트 크림,52000,2024-10-01,"레티놀, 펩타이드",30대 이상,판매중,https://cdn.bloomingglow.com/products/skc-007.jpg,프리미엄,2247
+SKC-008,스킨케어,아쿠아 젤 모이스처라이저,32000,2025-01-15,"해양심층수, 알로에",지성 피부,신규,https://cdn.bloomingglow.com/products/skc-008.jpg,중가,11
+MKP-001,메이크업,벨벳 틴트 립밤,18000,2023-04-01,"시어버터, 비타민E",10~20대,판매중,https://cdn.bloomingglow.com/products/mkp-001.jpg,저가,953
+MKP-002,메이크업,글래시 쿠션 파운데이션,38000,2023-08-01,"히알루론산, SPF50+",20~30대,판매중,https://cdn.bloomingglow.com/products/mkp-002.jpg,중가,861
+MKP-003,메이크업,올데이 픽싱 세팅 스프레이,19000,2024-02-01,녹차추출물,전 연령,판매중,https://cdn.bloomingglow.com/products/mkp-003.jpg,저가,2322
+MKP-004,메이크업,멀티 컨투어 팔레트,32000,2024-05-15,-,20~30대,판매중,https://cdn.bloomingglow.com/products/mkp-004.jpg,중가,3471
+MKP-005,메이크업,워터프루프 아이라이너,15000,2024-08-01,-,전 연령,판매중,https://cdn.bloomingglow.com/products/mkp-005.jpg,저가,1898
+MKP-006,메이크업,블러 프라이머,25000,2025-02-01,"실리카, 나이아신아마이드",20~30대,신규,https://cdn.bloomingglow.com/products/mkp-006.jpg,중가,2
+MKP-007,메이크업,듀이 하이라이터 스틱,20000,2025-03-01,진주추출물,20대,신규,https://cdn.bloomingglow.com/products/mkp-007.jpg,저가,22
+CLN-001,클렌징,버블 딥클렌징 폼,16000,2023-05-01,"AHA, 코코넛오일",전 피부,판매중,https://cdn.bloomingglow.com/products/cln-001.jpg,저가,2523
+CLN-002,클렌징,오일 투 밀크 클렌저,24000,2023-11-01,"호호바오일, 올리브",건성/복합성,판매중,https://cdn.bloomingglow.com/products/cln-002.jpg,저가,2985
+CLN-003,클렌징,녹차 미셀라 워터,18000,2024-03-01,"녹차, 위치하젤",지성 피부,판매중,https://cdn.bloomingglow.com/products/cln-003.jpg,저가,853
+CLN-004,클렌징,히알루론 클렌징 밤,28000,2024-09-01,"히알루론산, 시어버터",전 피부,판매중,https://cdn.bloomingglow.com/products/cln-004.jpg,중가,1538
+CLN-005,클렌징,약산성 젤 클렌저,14000,2025-01-01,"pH5.5, 판테놀",민감성,신규,https://cdn.bloomingglow.com/products/cln-005.jpg,저가,42
+SUN-001,선케어,톤업 선크림 SPF50+,26000,2023-07-01,"나이아신아마이드, 자외선차단",전 피부,판매중,https://cdn.bloomingglow.com/products/sun-001.jpg,중가,1489
+SUN-002,선케어,워터리 선 에센스,22000,2024-04-15,"UV필터, 히알루론산",지성 피부,판매중,https://cdn.bloomingglow.com/products/sun-002.jpg,저가,214
+SUN-003,선케어,쿨링 선 스틱,18000,2024-06-01,"알란토인, 멘톨",야외활동용,판매중,https://cdn.bloomingglow.com/products/sun-003.jpg,저가,1777
+SUN-004,선케어,시카 선 세럼,30000,2025-02-15,"시카, SPF50+/PA++++",민감성,신규,https://cdn.bloomingglow.com/products/sun-004.jpg,중가,10
+SUN-005,선케어,비건 논나노 선크림,28000,2025-03-15,"비건인증, 물리자차",비건소비자,신규,https://cdn.bloomingglow.com/products/sun-005.jpg,중가,1
+BDC-001,바디케어,체리블라썸 바디로션,20000,2023-10-01,"벚꽃추출물, 시어버터",전 연령,판매중,https://cdn.bloomingglow.com/products/bdc-001.jpg,저가,705
+BDC-002,바디케어,퍼퓸드 핸드크림 세트,25000,2024-01-01,"시어버터, 5종세트",선물용,판매중,https://cdn.bloomingglow.com/products/bdc-002.jpg,중가,3292
+BDC-003,바디케어,스크럽 앤 글로우 바디워시,18000,2024-06-15,"AHA, 피치추출물",20대,판매중,https://cdn.bloomingglow.com/products/bdc-003.jpg,저가,1164
+BDC-004,바디케어,릴랙싱 바디오일,32000,2024-11-01,"호호바, 라벤더",전 연령,판매중,https://cdn.bloomingglow.com/products/bdc-004.jpg,중가,1124
+BDC-005,바디케어,탄력 바디 세럼,28000,2025-03-01,"콜라겐, 레티놀",30대 이상,신규,https://cdn.bloomingglow.com/products/bdc-005.jpg,중가,32
