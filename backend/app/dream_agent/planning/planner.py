@@ -1,9 +1,15 @@
 """Plan Generator
 
-LLM 기반 계획 생성
+3단계 계획 생성 (V3):
+  Step 1: 큰 단위 계획 수립 (LLM) — macro plan
+  Step 2: 세부 Todo 분해 (LLM + ToolRegistry) — tool decomposition
+  Step 3: 검증 (코드) — validator.py에서 처리
+
+Reference: docs/agent_specs/system_architecture_spec_v1.3.md §2.3
 """
 
 import json
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,7 +27,6 @@ from app.dream_agent.models import (
 
 logger = get_logger(__name__)
 
-# 프롬프트 로드
 PROMPT_PATH = Path(__file__).parent.parent / "llm_manager" / "prompts" / "planning.yaml"
 
 
@@ -31,169 +36,237 @@ def load_prompt_config() -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
+def _build_tool_catalog() -> str:
+    """ToolRegistry에서 카탈로그 문자열 생성 (Step 2 프롬프트 주입용)"""
+    try:
+        from app.dream_agent.tools.registry import get_registry
+        registry = get_registry()
+        tools = registry.get_all()
+
+        if not tools:
+            return "(카탈로그 비어있음 — 기본 도구 사용)"
+
+        lines = []
+        for t in tools:
+            params_str = ", ".join(
+                f"{p.name}({'필수' if p.required else '선택'})"
+                for p in t.parameters
+            )
+            lines.append(
+                f"- {t.name} [{t.category.value}]: {t.description}"
+                + (f" | params: {params_str}" if params_str else "")
+            )
+        return "\n".join(lines)
+
+    except Exception as e:
+        logger.warning("Failed to build tool catalog", error=str(e))
+        return "(카탈로그 로드 실패 — 기본 도구 사용)"
+
+
 class PlanGenerator:
-    """LLM 기반 계획 생성기"""
+    """3단계 계획 생성기
+
+    Step 1: generate_step1() — 큰 단위 계획 (tool 미지정)
+    Step 2: generate_step2() — Todo 분해 (ToolRegistry 참조)
+    """
 
     def __init__(self):
         self.client = get_llm_client("planning")
         self._prompt_config = load_prompt_config()
 
-    async def generate(
+    # =================================================================
+    # Step 1: 큰 단위 계획 수립
+    # =================================================================
+
+    async def generate_step1(
         self,
         intent: Intent,
-        session_id: str,
-        available_tools: Optional[list[str]] = None,
         user_input: str = "",
         cognitive_result: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        """계획 생성
+        """Step 1: 큰 단위 계획 수립
 
         Args:
             intent: 분류된 의도
-            session_id: 세션 ID
-            available_tools: 사용 가능한 도구 목록
-            user_input: 사용자 원본 입력
+            user_input: 사용자 원문
             cognitive_result: Cognitive Layer 결과
 
         Returns:
-            생성된 계획 (dict)
+            macro plan (dict) — plan_summary, macro_steps, complexity
         """
-        logger.info(
-            "Generating plan",
-            session_id=session_id,
-            intent_domain=intent.domain.value,
-        )
+        start = time.time()
 
-        # 기본 도구 목록
-        if available_tools is None:
-            available_tools = self._get_default_tools(intent)
+        system_prompt = self._prompt_config.get("step1_system_prompt", "")
+        user_template = self._prompt_config.get("step1_user_template", "")
 
-        # 프롬프트 구성
-        system_prompt = self._prompt_config.get("system_prompt", "")
-        user_template = self._prompt_config.get("user_template", "")
+        # 언어별 지시
+        lang = intent.language
+        lang_instructions = self._prompt_config.get("language_instructions", {})
+        if lang in lang_instructions:
+            system_prompt += f"\n\n{lang_instructions[lang]}"
 
-        # available_tools를 시스템 프롬프트에 포함 - 빈 리스트 처리
-        tools_str = ", ".join(available_tools) if available_tools else "collector, analyzer"
+        # cognitive_result 직렬화
+        cognitive_str = self._serialize_cognitive(intent, cognitive_result)
 
-        # 시스템 프롬프트 포맷팅 - 중괄호 이스케이프 처리
-        # JSON 예제의 중괄호를 보호하기 위해 replace 사용
-        formatted_system_prompt = system_prompt.replace("{available_tools}", tools_str)
-
-        # cognitive_result를 문자열로 포맷
-        cognitive_result_str = json.dumps(
-            cognitive_result if cognitive_result else {
-                "intent": {
-                    "domain": intent.domain.value,
-                    "category": intent.category.value if intent.category else "general",
-                    "summary": intent.summary,
-                },
-                "entities": [{"type": e.type, "value": e.value} for e in intent.entities],
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-
-        # 사용자 프롬프트 포맷
         user_prompt = user_template.format(
             user_input=user_input or intent.raw_input,
-            language=intent.language,
-            cognitive_result=cognitive_result_str,
+            language=lang,
+            cognitive_result=cognitive_str,
         )
 
         try:
-            # 디버그용 로깅 추가
-            logger.info(
-                "Calling LLM for plan generation",
-                session_id=session_id,
-                available_tools_count=len(available_tools),
-                has_cognitive_result=bool(cognitive_result),
-                user_input_preview=user_input[:100] if user_input else "None",
-            )
-
-            # LLM 호출
             result = await self.client.generate_json(
                 prompt=user_prompt,
-                system_prompt=formatted_system_prompt,
+                system_prompt=system_prompt,
             )
 
+            duration = int((time.time() - start) * 1000)
             logger.info(
-                "Plan generated",
-                session_id=session_id,
-                result_type=type(result).__name__,
-                result_keys=list(result.keys()) if isinstance(result, dict) else None,
-                todo_count=len(result.get("todos", [])) if isinstance(result, dict) else 0,
+                "Step 1 completed",
+                macro_steps=len(result.get("macro_steps", [])),
+                complexity=result.get("complexity"),
+                duration_ms=duration,
             )
 
+            result["_duration_ms"] = duration
             return result
 
         except Exception as e:
-            import traceback
-            logger.error(
-                "Plan generation failed",
-                session_id=session_id,
-                error=str(e),
-                error_type=type(e).__name__,
-                traceback=traceback.format_exc()[:500],
+            logger.error("Step 1 failed", error=str(e))
+            return self._fallback_step1(intent)
+
+    # =================================================================
+    # Step 2: 세부 Todo 분해
+    # =================================================================
+
+    async def generate_step2(
+        self,
+        macro_plan: dict[str, Any],
+        intent: Intent,
+        user_input: str = "",
+        cognitive_result: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Step 2: 세부 Todo 분해
+
+        Args:
+            macro_plan: Step 1 결과
+            intent: 분류된 의도
+            user_input: 사용자 원문
+            cognitive_result: Cognitive Layer 결과
+
+        Returns:
+            Todo 리스트 (dict) — todos, strategy_hint
+        """
+        start = time.time()
+
+        system_prompt = self._prompt_config.get("step2_system_prompt", "")
+        user_template = self._prompt_config.get("step2_user_template", "")
+
+        # ToolRegistry 카탈로그 주입
+        tool_catalog = _build_tool_catalog()
+        system_prompt = system_prompt.replace("{tool_catalog}", tool_catalog)
+
+        # 언어별 지시
+        lang = intent.language
+        lang_instructions = self._prompt_config.get("language_instructions", {})
+        if lang in lang_instructions:
+            system_prompt += f"\n\n{lang_instructions[lang]}"
+
+        # cognitive_result 직렬화
+        cognitive_str = self._serialize_cognitive(intent, cognitive_result)
+
+        user_prompt = user_template.format(
+            macro_plan=json.dumps(macro_plan, ensure_ascii=False, indent=2),
+            user_input=user_input or intent.raw_input,
+            language=lang,
+            cognitive_result=cognitive_str,
+        )
+
+        try:
+            result = await self.client.generate_json(
+                prompt=user_prompt,
+                system_prompt=system_prompt,
             )
-            # 기본 계획 반환
-            return self._create_fallback_plan(intent)
+
+            duration = int((time.time() - start) * 1000)
+            logger.info(
+                "Step 2 completed",
+                todo_count=len(result.get("todos", [])),
+                strategy_hint=result.get("strategy_hint"),
+                duration_ms=duration,
+            )
+
+            result["_duration_ms"] = duration
+            return result
+
+        except Exception as e:
+            logger.error("Step 2 failed", error=str(e))
+            return self._fallback_step2(intent)
+
+    # =================================================================
+    # parse_result — Todo 리스트를 Plan 모델로 변환
+    # =================================================================
 
     def parse_result(
         self,
-        result: dict[str, Any],
+        step2_result: dict[str, Any],
         intent: Intent,
         session_id: str,
     ) -> Plan:
-        """생성 결과를 Plan 모델로 변환
+        """Step 2 결과를 Plan 모델로 변환
+
+        depends_on 인덱스 → 실제 TodoItem UUID 매핑.
 
         Args:
-            result: LLM 응답
+            step2_result: Step 2 LLM 응답
             intent: 분류된 의도
             session_id: 세션 ID
 
         Returns:
             Plan 모델
         """
-        # Todos 생성
-        todos = []
-        todo_id_map: dict[str, str] = {}  # 임시 ID → 실제 ID 매핑
+        # TodoItem 생성
+        todos: list[TodoItem] = []
 
-        for idx, todo_data in enumerate(result.get("todos", [])):
+        for idx, td in enumerate(step2_result.get("todos", [])):
             todo = TodoItem(
-                task=todo_data.get("task", f"Task {idx + 1}"),
-                description=todo_data.get("description"),
-                tool=todo_data.get("tool", "unknown"),
-                tool_params=todo_data.get("tool_params", {}),
-                priority=todo_data.get("priority", 5),
-                depends_on=[],  # 나중에 매핑
+                task=td.get("task", f"Task {idx + 1}"),
+                description=td.get("description"),
+                tool=td.get("tool", "unknown"),
+                tool_params=td.get("tool_params", {}),
+                priority=td.get("priority", idx + 1),
+                depends_on=[],  # 아래에서 매핑
             )
             todos.append(todo)
-            todo_id_map[f"todo_{idx + 1}"] = todo.id
 
-        # 의존성 매핑
-        updated_todos = []
-        for idx, (todo, todo_data) in enumerate(zip(todos, result.get("todos", []))):
-            depends_on_refs = todo_data.get("depends_on", [])
-            depends_on_ids = []
+        # depends_on 인덱스 → UUID 매핑
+        updated_todos: list[TodoItem] = []
+        for idx, (todo, td) in enumerate(zip(todos, step2_result.get("todos", []))):
+            dep_indices = td.get("depends_on", [])
+            dep_ids = []
 
-            for ref in depends_on_refs:
-                if ref in todo_id_map:
-                    depends_on_ids.append(todo_id_map[ref])
-                elif ref in [t.id for t in todos]:
-                    depends_on_ids.append(ref)
+            for dep_idx in dep_indices:
+                if isinstance(dep_idx, int) and 0 <= dep_idx < len(todos):
+                    dep_ids.append(todos[dep_idx].id)
+                elif isinstance(dep_idx, str):
+                    # V2 하위호환: tool name 참조
+                    for t in todos:
+                        if t.tool == dep_idx:
+                            dep_ids.append(t.id)
+                            break
 
-            if depends_on_ids:
-                todo = todo.model_copy(update={"depends_on": depends_on_ids})
+            if dep_ids:
+                todo = todo.model_copy(update={"depends_on": dep_ids})
 
             updated_todos.append(todo)
 
-        # 의존성 그래프 생성
+        # 의존성 그래프
         dependency_graph = {
             todo.id: todo.depends_on for todo in updated_todos
         }
 
-        # 실행 전략
-        strategy_str = result.get("strategy", "sequential")
+        # 전략
+        strategy_str = step2_result.get("strategy_hint", "sequential")
         try:
             strategy = ExecutionStrategy(strategy_str)
         except ValueError:
@@ -205,54 +278,61 @@ class PlanGenerator:
             todos=updated_todos,
             dependency_graph=dependency_graph,
             strategy=strategy,
-            estimated_duration_sec=result.get("estimated_duration_sec", 60),
-            estimated_cost_usd=result.get("estimated_cost_usd", 0.0),
-            mermaid_diagram=result.get("mermaid_diagram"),
+            estimated_duration_sec=step2_result.get("estimated_duration_sec", 60),
+            estimated_cost_usd=step2_result.get("estimated_cost", 0.0),
+            mermaid_diagram=step2_result.get("mermaid_diagram"),
             intent_summary=intent.summary,
         )
 
-    def _get_default_tools(self, intent: Intent) -> list[str]:
-        """의도 기반 기본 도구 목록"""
-        domain = intent.domain.value
+    # =================================================================
+    # 유틸리티
+    # =================================================================
 
-        tools_by_domain = {
-            "analysis": [
-                "collector",
-                "preprocessor",
-                "sentiment_analyzer",
-                "keyword_extractor",
-                "trend_analyzer",
-            ],
-            "content": [
-                "report_generator",
-                "chart_maker",
-                "summary_generator",
-            ],
-            "operation": [
-                "dashboard_builder",
-                "exporter",
-                "notifier",
-            ],
-            "inquiry": [
-                "knowledge_search",
+    def _serialize_cognitive(
+        self,
+        intent: Intent,
+        cognitive_result: Optional[dict[str, Any]],
+    ) -> str:
+        """cognitive_result를 JSON 문자열로 직렬화"""
+        data = cognitive_result if cognitive_result else {
+            "intent": {
+                "domain": intent.domain.value,
+                "category": intent.category.value if intent.category else "general",
+                "summary": intent.summary,
+            },
+            "entities": [
+                {"type": e.type, "value": e.value} for e in intent.entities
             ],
         }
+        return json.dumps(data, ensure_ascii=False, indent=2)
 
-        return tools_by_domain.get(domain, ["collector", "analyzer"])
+    def _fallback_step1(self, intent: Intent) -> dict[str, Any]:
+        """Step 1 폴백"""
+        return {
+            "plan_summary": intent.summary or "요청 처리",
+            "macro_steps": [
+                {"step": 1, "label": "요청 처리", "description": intent.summary, "phase": "analysis"}
+            ],
+            "estimated_duration_sec": 30,
+            "complexity": "simple",
+            "_duration_ms": 0,
+        }
 
-    def _create_fallback_plan(self, intent: Intent) -> dict[str, Any]:
-        """폴백 계획 생성"""
+    def _fallback_step2(self, intent: Intent) -> dict[str, Any]:
+        """Step 2 폴백"""
         return {
             "todos": [
                 {
                     "task": "요청 처리",
                     "description": intent.summary,
+                    "agent": "analysis_agent",
                     "tool": "default_handler",
                     "tool_params": {},
-                    "priority": 5,
                     "depends_on": [],
+                    "priority": 1,
+                    "requires_approval": False,
                 }
             ],
-            "strategy": "single",
-            "estimated_duration_sec": 30,
+            "strategy_hint": "single",
+            "_duration_ms": 0,
         }

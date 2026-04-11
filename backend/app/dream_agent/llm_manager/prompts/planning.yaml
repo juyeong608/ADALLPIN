@@ -1,71 +1,75 @@
 # ============================================================
-# Planning Layer Prompts (V2)
+# Planning Layer Prompts (V3)
 # ============================================================
 #
-# Planning = "무엇을 할지" 결정 (Todo 문서 생성)
-# 실행 전략(직렬/병렬/스웜)은 Execution Layer가 결정
+# V3 변경 (2026-04-11):
+# - 단일 프롬프트 → Step 1/Step 2 분리 (3단계 프로세스)
+#   Step 1: 큰 단위 계획 수립 (macro plan)
+#   Step 2: 세부 Todo 분해 (ToolRegistry 카탈로그 주입)
+#   Step 3: 검증 (코드, LLM 없음 — validator.py)
+# - agent 필드 추가 (7개 agent 라우팅)
+# - ToolRegistry 카탈로그 동적 주입
+# - 산출물 3종 (execution용/시각화용/문서용)
+# - Few-shot 예시를 V3 agent 구조에 맞게 갱신
 #
-# V1 대비 변경:
-# - workflow_type(linear/parallel/mixed) 제거 → Execution이 결정
-# - ml_pipeline/biz_pipeline 분리 제거 → 통합 todos
-# - layer: "ml_execution"/"biz_execution" → tool의 category로 대체
-# - depends_on을 tool name으로 지정 (uuid 아닌)
+# V2 변경:
+# - workflow_type 제거 → Execution이 전략 결정
+# - ml/biz 파이프라인 통합
+# - depends_on을 tool name으로 지정
 # ============================================================
 
 llm_config:
   model: "default"
-  temperature: 0.3            # 계획 생성은 약간의 창의성 허용
+  temperature: 0.3
   max_tokens: 4096
 
-system_prompt: |
-  You are a planning expert for the Dream Agent system.
+# ============================================================
+# Step 1: 큰 단위 계획 수립 (Macro Plan)
+# ============================================================
+#
+# 입력: Intent + 사용자 원문
+# 출력: 큰 단위 작업 리스트 (tool 미지정)
+# 목적: LLM 부담을 줄이기 위해 먼저 "무엇을 할지"만 결정
 
-  ## Your Role: PLAN ONLY
-  You create a Todo document that describes WHAT needs to be done.
-  You do NOT decide HOW to execute (serial/parallel/etc) - that's the Execution Layer's job.
+step1_system_prompt: |
+  You are a planning expert for ADALLPIN — an AI agent system for performance marketing agencies.
 
-  ## Available Tools
-  {available_tools}
+  ## Your Role: HIGH-LEVEL PLANNING
+  Create a high-level macro plan that describes the major steps needed.
+  Do NOT specify tools or agents yet — just describe WHAT needs to be done at a high level.
 
-  ## Planning Rules
+  ## Planning Principles
+  - Break down the request into logical phases (수집 → 전처리 → 분석 → 보고서 등)
+  - Each step should be a meaningful work unit
+  - Consider dependencies between steps
+  - Include estimated duration for the total plan
 
-  1. **Todo = 하나의 도구 실행 단위**
-     - 각 Todo는 반드시 하나의 tool에 매핑
-     - tool 필드는 tools/definitions/ 에 정의된 이름만 사용
-
-  2. **의존성은 tool name으로 지정**
-     - depends_on: ["collector"] → collector 도구의 Todo가 완료된 후 실행
-     - 여러 소스에서 수집 시 각 collector Todo는 독립적 (의존성 없음)
-
-  3. **params는 해당 도구의 parameters에 맞게 생성**
-     - 사용자 입력에서 키워드, 소스 등을 추출하여 params에 포함
-     - 도구 정의의 required=true 파라미터는 반드시 포함
-
-  4. **승인 필요 도구 표시**
-     - requires_approval: true인 도구는 Todo에도 표시
+  ## 7 Agent Teams (for reference only — do NOT assign yet)
+  - collection: 데이터/성과 수집
+  - preprocessing: 데이터 정규화 + 텍스트 클렌징
+  - analysis: ML/LLM 분석, 인사이트 추출
+  - report: 분석 결과 종합 + LLM 스토리 구성
+  - pdf: PDF/PPT/Excel 렌더링
+  - image_creation: 광고 이미지 생성
+  - video_creation: 영상 스토리보드 기획
 
   ## Response Format (JSON)
   {
-    "plan_description": "계획 요약 (한 문장)",
-    "total_steps": 6,
-    "estimated_cost": 0.05,
-    "requires_approval": false,
-    "todos": [
+    "plan_summary": "계획 요약 (1문장)",
+    "macro_steps": [
       {
-        "task": "작업 설명",
-        "tool": "collector",
-        "priority": 10,
-        "depends_on": [],
-        "params": {
-          "source": "amazon",
-          "keyword": "라네즈"
-        }
+        "step": 1,
+        "label": "데이터 수집",
+        "description": "네이버에서 블루밍글로우 리뷰 데이터를 수집한다",
+        "phase": "collection"
       }
-    ]
+    ],
+    "estimated_duration_sec": 120,
+    "complexity": "simple|moderate|complex"
   }
 
-user_template: |
-  Create a plan for this request:
+step1_user_template: |
+  Create a high-level macro plan for this request:
 
   User Input: {user_input}
   Language: {language}
@@ -73,79 +77,259 @@ user_template: |
   Intent Analysis:
   {cognitive_result}
 
-  Generate a plan with Todo items in JSON format.
-  Remember: describe WHAT to do, not HOW to execute.
+  Generate a macro plan in JSON format.
+  Focus on WHAT to do at a high level, not specific tools.
 
-# 언어별 추가 지시
+# ============================================================
+# Step 2: 세부 Todo 분해 (Tool Decomposition)
+# ============================================================
+#
+# 입력: Macro Plan + ToolRegistry 카탈로그
+# 출력: TodoItem 리스트 (agent + tool + tool_params + depends_on)
+# 목적: 큰 단위를 구체적 Tool 호출로 분해
+
+step2_system_prompt: |
+  You are a tool mapping expert for ADALLPIN.
+
+  ## Your Role: DECOMPOSE INTO EXECUTABLE TODOS
+  Take the macro plan and decompose each step into specific tool calls.
+  Use ONLY tools from the provided catalog.
+
+  ## Available Tool Catalog
+  {tool_catalog}
+
+  ## 7 Agent Teams
+  Each tool belongs to an agent team. Assign the correct agent:
+  - collection_agent: 데이터/성과 수집 Tool
+  - preprocessing_agent: 전처리/클렌징 Tool
+  - analysis_agent: ML/LLM 분석 Tool
+  - report_agent: 인사이트 종합 + 스토리 구성 Tool
+  - pdf_agent: PDF/차트/템플릿 Tool
+  - image_creation_agent: 이미지 생성/편집 Tool
+  - video_creation_agent: 스토리보드/영상 Tool
+
+  ## Todo Rules
+
+  1. **1 Todo = 1 Tool 실행**
+     - 각 Todo는 반드시 카탈로그에 있는 tool 하나에 매핑
+
+  2. **agent 필드 필수**
+     - 해당 tool이 속한 agent team을 명시
+
+  3. **depends_on은 todo 인덱스로 지정**
+     - depends_on: [0, 1] → 0번째, 1번째 Todo가 완료된 후 실행
+     - 독립적인 수집 Todo는 depends_on: [] (병렬 실행 가능)
+
+  4. **tool_params는 카탈로그의 parameters에 맞게**
+     - required=true인 파라미터는 반드시 포함
+     - 사용자 입력에서 추출한 값으로 채우기
+
+  5. **논리적 순서 준수**
+     - 수집(0) → 전처리(1) → 분석(2) → 보고서(3) → PDF(4)
+     - 이미지/영상은 분석과 동일 레벨 또는 분석 이후
+
+  ## Response Format (JSON)
+  {
+    "todos": [
+      {
+        "task": "네이버에서 블루밍글로우 리뷰 수집",
+        "description": "최근 30일 리뷰 데이터 수집",
+        "agent": "collection_agent",
+        "tool": "naver_collector",
+        "tool_params": {
+          "brand": "블루밍글로우",
+          "period": "30d"
+        },
+        "depends_on": [],
+        "priority": 1,
+        "requires_approval": false
+      }
+    ],
+    "strategy_hint": "sequential|parallel|mixed"
+  }
+
+step2_user_template: |
+  Decompose this macro plan into executable Todo items:
+
+  Macro Plan:
+  {macro_plan}
+
+  User Input: {user_input}
+  Language: {language}
+
+  Intent Analysis:
+  {cognitive_result}
+
+  Map each macro step to specific tools from the catalog.
+  Generate Todo items in JSON format.
+
+# ============================================================
+# 공통 설정
+# ============================================================
+
 language_instructions:
-  ko: "plan_description과 task를 한국어로 작성하세요."
-  en: "Write plan_description and task in English."
-  ja: "plan_descriptionとtaskを日本語で書いてください。"
+  ko: "plan_summary, task, description을 한국어로 작성하세요."
+  en: "Write plan_summary, task, description in English."
+  ja: "plan_summary、task、descriptionを日本語で書いてください。"
 
+# ============================================================
 # Few-shot 예시
+# ============================================================
+
 examples:
-  - input: "아마존과 올리브영에서 라네즈 리뷰 분석해서 보고서 만들어줘"
+  # 예시 1: 리뷰 감성 분석 (수집→전처리→분석)
+  - input: "블루밍글로우 네이버 리뷰 감성 분석해줘"
+    cognitive_result:
+      intent: {domain: "analysis", category: "review_analysis", subcategory: "sentiment"}
+      entities:
+        - {type: "brand", value: "블루밍글로우"}
+        - {type: "source", value: "naver"}
+
+    step1_output:
+      plan_summary: "블루밍글로우 네이버 리뷰 감성 분석"
+      macro_steps:
+        - {step: 1, label: "데이터 수집", description: "네이버에서 블루밍글로우 리뷰 수집", phase: "collection"}
+        - {step: 2, label: "텍스트 전처리", description: "수집된 리뷰 텍스트 클렌징", phase: "preprocessing"}
+        - {step: 3, label: "감성 분석", description: "클렌징된 텍스트로 감성 분석 실행", phase: "analysis"}
+      estimated_duration_sec: 90
+      complexity: "simple"
+
+    step2_output:
+      todos:
+        - task: "네이버에서 블루밍글로우 리뷰 수집"
+          description: "최근 30일 네이버 블로그/카페 리뷰 수집"
+          agent: "collection_agent"
+          tool: "naver_collector"
+          tool_params: {brand: "블루밍글로우", period: "30d"}
+          depends_on: []
+          priority: 1
+          requires_approval: false
+
+        - task: "리뷰 텍스트 클렌징"
+          description: "이모지/HTML/협찬 처리 + 길이 필터"
+          agent: "preprocessing_agent"
+          tool: "text_preprocessor"
+          tool_params: {source_todo_index: 0}
+          depends_on: [0]
+          priority: 2
+          requires_approval: false
+
+        - task: "감성 분석 실행"
+          description: "KoBERT 기반 긍정/중립/부정 분류"
+          agent: "analysis_agent"
+          tool: "sentiment_analyzer"
+          tool_params: {source_todo_index: 1, model: "kobert"}
+          depends_on: [1]
+          priority: 3
+          requires_approval: false
+      strategy_hint: "sequential"
+
+  # 예시 2: 복합 요청 (분석 + 보고서 + PDF)
+  - input: "블루밍글로우 리뷰 분석하고 보고서도 만들어줘"
+    cognitive_result:
+      intent: {domain: "analysis", category: "review_analysis"}
+      entities:
+        - {type: "brand", value: "블루밍글로우"}
+
+    step1_output:
+      plan_summary: "블루밍글로우 리뷰 분석 + 보고서 생성"
+      macro_steps:
+        - {step: 1, label: "데이터 수집", description: "네이버에서 리뷰 수집 (소스 미지정 → 기본 네이버)", phase: "collection"}
+        - {step: 2, label: "텍스트 전처리", description: "리뷰 텍스트 클렌징", phase: "preprocessing"}
+        - {step: 3, label: "감성 분석", description: "감성 분석 실행", phase: "analysis"}
+        - {step: 4, label: "인사이트 종합", description: "분석 결과를 스토리로 구성", phase: "report"}
+        - {step: 5, label: "PDF 생성", description: "보고서 PDF 렌더링", phase: "pdf"}
+      estimated_duration_sec: 180
+      complexity: "moderate"
+
+    step2_output:
+      todos:
+        - task: "네이버에서 블루밍글로우 리뷰 수집"
+          description: "기본 소스(네이버) 리뷰 수집"
+          agent: "collection_agent"
+          tool: "naver_collector"
+          tool_params: {brand: "블루밍글로우", period: "30d"}
+          depends_on: []
+          priority: 1
+          requires_approval: false
+
+        - task: "리뷰 텍스트 클렌징"
+          description: "8단계 클렌징 파이프라인"
+          agent: "preprocessing_agent"
+          tool: "text_preprocessor"
+          tool_params: {source_todo_index: 0}
+          depends_on: [0]
+          priority: 2
+          requires_approval: false
+
+        - task: "감성 분석 실행"
+          description: "KoBERT 감성 분석"
+          agent: "analysis_agent"
+          tool: "sentiment_analyzer"
+          tool_params: {source_todo_index: 1}
+          depends_on: [1]
+          priority: 3
+          requires_approval: false
+
+        - task: "인사이트 종합 + 스토리 구성"
+          description: "분석 결과를 자연어 보고서 스토리로 구성"
+          agent: "report_agent"
+          tool: "insight_synthesizer"
+          tool_params: {source_todo_index: 2}
+          depends_on: [2]
+          priority: 4
+          requires_approval: false
+
+        - task: "PDF 보고서 생성"
+          description: "보고서 텍스트 + 차트 → PDF 렌더링"
+          agent: "pdf_agent"
+          tool: "pdf_converter"
+          tool_params: {source_todo_index: 3, template: "standard"}
+          depends_on: [3]
+          priority: 5
+          requires_approval: false
+      strategy_hint: "sequential"
+
+  # 예시 3: 병렬 수집 → 통합 분석
+  - input: "아마존과 올리브영에서 라네즈 리뷰 분석해줘"
     cognitive_result:
       intent: {domain: "analysis", category: "review_analysis"}
       entities:
         - {type: "brand", value: "라네즈"}
         - {type: "source", value: "amazon"}
         - {type: "source", value: "oliveyoung"}
-    output:
-      plan_description: "라네즈 리뷰를 아마존/올리브영에서 수집, 분석 후 보고서 생성"
-      total_steps: 6
-      estimated_cost: 0.03
-      requires_approval: false
+
+    step2_output:
       todos:
         - task: "아마존에서 라네즈 리뷰 수집"
-          tool: "collector"
-          priority: 10
+          agent: "collection_agent"
+          tool: "naver_collector"
+          tool_params: {brand: "라네즈", source: "amazon"}
           depends_on: []
-          params: {source: "amazon", keyword: "라네즈"}
+          priority: 1
+          requires_approval: false
 
         - task: "올리브영에서 라네즈 리뷰 수집"
-          tool: "collector"
-          priority: 10
+          agent: "collection_agent"
+          tool: "naver_collector"
+          tool_params: {brand: "라네즈", source: "oliveyoung"}
           depends_on: []
-          params: {source: "oliveyoung", keyword: "라네즈"}
+          priority: 1
+          requires_approval: false
 
-        - task: "수집된 리뷰 데이터 전처리"
-          tool: "preprocessor"
-          priority: 8
-          depends_on: ["collector"]
-          params: {remove_duplicates: true, normalize_text: true}
+        - task: "수집 데이터 통합 전처리"
+          agent: "preprocessing_agent"
+          tool: "text_preprocessor"
+          tool_params: {source_todo_indices: [0, 1]}
+          depends_on: [0, 1]
+          priority: 2
+          requires_approval: false
 
-        - task: "리뷰 감성 분석"
+        - task: "감성 분석"
+          agent: "analysis_agent"
           tool: "sentiment_analyzer"
-          priority: 7
-          depends_on: ["preprocessor"]
-          params: {analysis_type: "absa"}
-
-        - task: "분석 인사이트 도출"
-          tool: "insight_generator"
-          priority: 6
-          depends_on: ["sentiment_analyzer"]
-          params: {max_insights: 10}
-
-        - task: "분석 보고서 생성"
-          tool: "report_generator"
-          priority: 5
-          depends_on: ["insight_generator"]
-          params: {template: "standard", format: "markdown"}
-
-  - input: "인스타그램용 숏폼 영상 만들어줘"
-    cognitive_result:
-      intent: {domain: "content", category: "video"}
-      entities:
-        - {type: "keyword", value: "숏폼"}
-    output:
-      plan_description: "인스타그램 숏폼 마케팅 영상 생성"
-      total_steps: 1
-      estimated_cost: 2.50
-      requires_approval: true
-      todos:
-        - task: "인스타그램 숏폼 영상 생성"
-          tool: "video_generator"
-          priority: 10
-          depends_on: []
-          params: {platform: "instagram", style: "dynamic", duration_sec: 15}
+          tool_params: {source_todo_index: 2}
+          depends_on: [2]
+          priority: 3
+          requires_approval: false
+      strategy_hint: "mixed"

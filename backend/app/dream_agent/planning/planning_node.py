@@ -1,8 +1,20 @@
 """Planning Layer Node
 
-실제 LLM 연동 구현 (Phase 2)
+3단계 계획 생성 + 검증 루프 + 산출물 3종 (V3)
 
-Reference: docs/specs/ARCHITECTURE.md#Planning-Layer
+처리 흐름:
+  Step 1: 큰 단위 계획 수립 (LLM)
+  Step 2: 세부 Todo 분해 (LLM + ToolRegistry)
+  Step 3: 검증 (구조/Tool/DAG/논리) → 실패 시 Step 2 재생성 (최대 2회)
+
+  → 검증 통과 → 산출물 3종 생성:
+    1. Execution용: state["todos"], state["plan"]
+    2. 시각화용: state["plan"]["visualization"]
+    3. 문서용: state["planning_result"]["generation_trace"]
+
+  → goto="execution"
+
+Reference: docs/agent_specs/system_architecture_spec_v1.3.md §2.3
 """
 
 import time
@@ -11,160 +23,192 @@ from typing import Any
 from langgraph.types import Command
 
 from app.core.logging import get_logger
-from app.dream_agent.models import Intent, IntentDomain, PlanStatus
-from app.dream_agent.planning.dependency import DependencyResolver
+from app.dream_agent.models import Entity, Intent, IntentDomain, PlanStatus
+from app.dream_agent.planning.formatter import PlanFormatter
 from app.dream_agent.planning.planner import PlanGenerator
-from app.dream_agent.schemas import PlanningOutput
+from app.dream_agent.planning.validator import PlanValidator
 from app.dream_agent.states.agent_state import AgentState
 
 logger = get_logger(__name__)
+
+# Step 2 재생성 최대 횟수 (spec: 최대 2회)
+MAX_RETRIES = 2
 
 
 async def planning_node(state: AgentState) -> Command[Any]:
     """Planning Layer 노드 함수
 
-    역할:
-    1. Tool Registry 조회
-    2. LLM으로 Plan 생성
-    3. 의존성 그래프 검증
-    4. (Phase 3) interrupt()로 Plan 승인 요청
-
     Args:
         state: 현재 AgentState
 
     Returns:
-        Command with plan, todos update and goto="execution"
+        Command — goto="execution" (정상) 또는 goto="__end__" (실패)
     """
     start_time = time.time()
 
-    logger.info(
-        "Planning node started",
-        session_id=state.get("session_id"),
-    )
-
     session_id = state.get("session_id", "")
     cognitive_result = state.get("cognitive_result", {})
-    user_input = state.get("user_input", "")  # state에서 user_input 가져오기
+    user_input = state.get("user_input", "")
 
-    # 컴포넌트 초기화
+    logger.info("Planning node started", session_id=session_id)
+
     planner = PlanGenerator()
-    resolver = DependencyResolver()
+    validator = PlanValidator()
+    formatter = PlanFormatter()
 
     try:
         # Intent 복원
         intent = _restore_intent(cognitive_result)
 
-        # 사용 가능한 도구 목록 (TODO: Tool Registry에서 조회)
-        available_tools = cognitive_result.get("suggested_tools", [])
+        # =============================================================
+        # Step 1: 큰 단위 계획 수립
+        # =============================================================
 
-        # 1. 계획 생성 (LLM 호출) - user_input과 cognitive_result 전달
-        raw_result = await planner.generate(
+        step1_result = await planner.generate_step1(
             intent=intent,
-            session_id=session_id,
-            available_tools=available_tools if available_tools else None,
             user_input=user_input,
             cognitive_result=cognitive_result,
         )
 
-        # 2. Plan 모델로 변환
-        plan = planner.parse_result(raw_result, intent, session_id)
+        logger.info(
+            "Step 1 completed",
+            session_id=session_id,
+            macro_steps=len(step1_result.get("macro_steps", [])),
+            complexity=step1_result.get("complexity"),
+        )
 
-        # 3. 의존성 검증
-        is_valid, errors = resolver.validate_dependencies(plan)
+        # =============================================================
+        # Step 2 + Step 3: Todo 분해 + 검증 루프 (최대 MAX_RETRIES 재시도)
+        # =============================================================
 
-        if not is_valid:
-            logger.warning(
-                "Plan validation failed",
-                session_id=session_id,
-                errors=errors,
+        step2_result = None
+        plan = None
+        validation_result = (False, ["not validated"])
+        retry_hint = ""
+        retries = 0
+
+        for attempt in range(1 + MAX_RETRIES):
+            # Step 2: Todo 분해
+            if retry_hint:
+                # 재생성 시 힌트를 macro_plan에 추가
+                step1_with_hint = {**step1_result, "_retry_hint": retry_hint}
+            else:
+                step1_with_hint = step1_result
+
+            step2_result = await planner.generate_step2(
+                macro_plan=step1_with_hint,
+                intent=intent,
+                user_input=user_input,
+                cognitive_result=cognitive_result,
             )
-            # 에러가 있어도 일단 진행 (TODO: 에러 처리 강화)
 
-        # 4. Plan 상태 업데이트 (Phase 2: 자동 승인)
+            # Parse → Plan 모델
+            plan = planner.parse_result(step2_result, intent, session_id)
+
+            # Step 3: 검증
+            is_valid, errors = validator.validate(plan, step2_result)
+            validation_result = (is_valid, errors)
+
+            if is_valid:
+                logger.info(
+                    "Step 2+3 passed",
+                    session_id=session_id,
+                    attempt=attempt + 1,
+                    todo_count=len(plan.todos),
+                )
+                retries = attempt
+                break
+
+            # 검증 실패 → 재생성
+            if attempt < MAX_RETRIES:
+                retry_hint = validator.get_retry_hint(errors)
+                logger.warning(
+                    "Step 3 validation failed, retrying Step 2",
+                    session_id=session_id,
+                    attempt=attempt + 1,
+                    errors=errors[:3],
+                )
+                retries = attempt + 1
+            else:
+                # 최대 재시도 초과 → 에러
+                logger.error(
+                    "Step 3 validation failed after max retries",
+                    session_id=session_id,
+                    errors=errors,
+                    max_retries=MAX_RETRIES,
+                )
+                return Command(
+                    update={
+                        "error": f"Planning validation failed: {'; '.join(errors[:3])}",
+                    },
+                    goto="__end__",
+                )
+
+        # =============================================================
+        # Plan 승인 (Phase 2: 자동 승인. Phase 3: HITL interrupt)
+        # =============================================================
+
         plan = plan.model_copy(update={"status": PlanStatus.APPROVED})
 
-        # 5. 출력 생성
-        output = PlanningOutput(
+        # =============================================================
+        # 산출물 3종 생성
+        # =============================================================
+
+        # 1. 시각화용
+        visualization = formatter.to_visualization(plan, step2_result)
+
+        # 2. 문서용
+        document = formatter.to_document(
             plan=plan,
-            requires_approval=False,  # Phase 3에서 True로 변경
-            approval_message="실행 계획이 생성되었습니다.",
+            step1_result=step1_result,
+            step2_result=step2_result,
+            validation_result=validation_result,
+            retries=retries,
         )
+
+        # 3. plan dict에 visualization 포함
+        plan_dict = plan.model_dump()
+        plan_dict["visualization"] = visualization
 
         processing_time = (time.time() - start_time) * 1000
 
         logger.info(
-            "Planning node completed",
+            "Planning node completed → execution",
             session_id=session_id,
-            plan_id=plan.plan_id,
             todo_count=len(plan.todos),
             strategy=plan.strategy.value,
+            retries=retries,
             processing_time_ms=processing_time,
         )
 
         return Command(
             update={
-                "planning_result": output.model_dump(),
-                "plan": plan.model_dump(),
+                "plan": plan_dict,
                 "todos": [t.model_dump() for t in plan.todos],
+                "planning_result": document,
             },
             goto="execution",
         )
 
     except Exception as e:
-        import traceback
         logger.error(
             "Planning node failed",
             session_id=session_id,
             error=str(e),
-            error_type=type(e).__name__,
-            traceback=traceback.format_exc(),
-        )
-
-        # 폴백: 기본 계획 생성
-        from app.dream_agent.models import ExecutionStrategy, Plan, TodoItem
-
-        fallback_todo = TodoItem(
-            task="요청 처리",
-            description="기본 처리",
-            tool="default_handler",
-            tool_params={},
-            priority=5,
-        )
-
-        fallback_plan = Plan(
-            session_id=session_id,
-            status=PlanStatus.APPROVED,
-            todos=[fallback_todo],
-            dependency_graph={fallback_todo.id: []},
-            strategy=ExecutionStrategy.SINGLE,
-            intent_summary=cognitive_result.get("context_summary", ""),
-        )
-
-        output = PlanningOutput(
-            plan=fallback_plan,
-            requires_approval=False,
-            approval_message="기본 계획으로 진행합니다.",
         )
 
         return Command(
             update={
-                "planning_result": output.model_dump(),
-                "plan": fallback_plan.model_dump(),
-                "todos": [fallback_todo.model_dump()],
                 "error": f"Planning layer error: {str(e)}",
             },
-            goto="execution",
+            goto="__end__",
         )
 
 
 def _restore_intent(cognitive_result: dict[str, Any]) -> Intent:
     """cognitive_result에서 Intent 복원
 
-    Args:
-        cognitive_result: Cognitive 레이어 결과
-
-    Returns:
-        Intent 모델
+    State에 dict로 저장된 cognitive_result를 Intent Pydantic 모델로 복원.
     """
     intent_data = cognitive_result.get("intent", {})
 
@@ -176,8 +220,6 @@ def _restore_intent(cognitive_result: dict[str, Any]) -> Intent:
         domain = IntentDomain.INQUIRY
 
     # Entity 복원
-    from app.dream_agent.models import Entity
-
     entities = []
     for e in intent_data.get("entities", []):
         entities.append(
@@ -190,7 +232,6 @@ def _restore_intent(cognitive_result: dict[str, Any]) -> Intent:
 
     return Intent(
         domain=domain,
-        category=None,  # 간소화
         subcategory=intent_data.get("subcategory"),
         confidence=intent_data.get("confidence", 0.5),
         entities=entities,
