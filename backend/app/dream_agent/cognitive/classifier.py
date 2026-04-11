@@ -36,6 +36,7 @@ class IntentClassifier:
         user_input: str,
         language: str = "ko",
         context: Optional[dict[str, Any]] = None,
+        retry_hint: str = "",
     ) -> dict[str, Any]:
         """의도 분류
 
@@ -43,6 +44,7 @@ class IntentClassifier:
             user_input: 사용자 입력
             language: 언어 코드
             context: 이전 대화 맥락
+            retry_hint: 재분류 시 검증 실패 이유 힌트 (validator에서 제공)
 
         Returns:
             분류 결과 (dict)
@@ -51,6 +53,7 @@ class IntentClassifier:
             "Classifying intent",
             input_length=len(user_input),
             language=language,
+            is_retry=bool(retry_hint),
         )
 
         # 프롬프트 구성
@@ -61,6 +64,10 @@ class IntentClassifier:
         lang_instructions = self._prompt_config.get("language_instructions", {})
         if language in lang_instructions:
             system_prompt += f"\n\n{lang_instructions[language]}"
+
+        # 재분류 힌트 추가 (검증 실패 시)
+        if retry_hint:
+            system_prompt += f"\n\n## Retry Guidance\n{retry_hint}"
 
         # 사용자 프롬프트 포맷
         user_prompt = user_template.format(
