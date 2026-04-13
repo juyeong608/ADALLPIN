@@ -9,7 +9,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.dream_agent.models.enums import ExecutionStrategy, PlanStatus
+from app.dream_agent.models.enums import PlanStatus
 from app.dream_agent.models.todo import TodoItem
 
 
@@ -54,9 +54,6 @@ class Plan(BaseModel):
 
     # === Dependency Graph ===
     dependency_graph: dict[str, list[str]] = Field(default_factory=dict)
-
-    # === Execution Strategy (V2) ===
-    strategy: ExecutionStrategy = ExecutionStrategy.SEQUENTIAL
 
     # === Estimates ===
     estimated_duration_sec: int = 0
@@ -220,14 +217,6 @@ class Plan(BaseModel):
         """상태별 Todo 조회"""
         return [t for t in self.todos if t.status == status]
 
-    def get_todos_by_layer(self, layer: str) -> list["TodoItem"]:
-        """레이어별 Todo 조회"""
-        return [t for t in self.todos if t.layer == layer]
-
     def get_todo_statistics(self) -> dict[str, int]:
         """Todo 통계 (테스트 호환용 별칭)"""
-        stats = self.get_statistics()
-        # ml_todos, biz_todos 추가
-        stats["ml_todos"] = len(self.get_todos_by_layer("ml_execution"))
-        stats["biz_todos"] = len(self.get_todos_by_layer("biz_execution"))
-        return stats
+        return self.get_statistics()

@@ -11,13 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # Valid status transitions
+# spec §2.4: failed는 final (재시도 없음, 디버깅 우선)
 VALID_TRANSITIONS: dict[str, list[str]] = {
     "pending": ["in_progress", "blocked", "needs_approval", "cancelled", "skipped"],
     "blocked": ["pending", "cancelled"],
     "needs_approval": ["pending", "cancelled", "skipped"],
     "in_progress": ["completed", "failed"],
     "completed": [],      # final
-    "failed": ["pending", "skipped", "cancelled"],  # retry 가능
+    "failed": [],         # final — spec §2.4 준수 (재시도 없음)
     "skipped": [],        # final
     "cancelled": [],      # final
 }
@@ -29,12 +30,12 @@ def validate_transition(current: str, target: str) -> bool:
 
 
 class TodoItem(BaseModel):
-    """Todo 아이템 V2 (Immutable)
+    """Todo 아이템 V3 (Immutable)
 
-    V2 Changes:
-    - frozen=True: 불변성 보장, 수정 시 새 버전 생성
-    - layer: 4개로 통합 (cognitive, planning, execution, response)
-    - Flat 구조: metadata 중첩 제거
+    V3 Changes (2026-04-13):
+    - agent 필드 추가 (7개 실행 에이전트 중 하나)
+    - layer 필드 제거 (V1 잔재)
+    - retry_count/max_retries 제거 (spec §2.4 재시도 없음)
     """
 
     model_config = ConfigDict(frozen=True)
@@ -50,9 +51,7 @@ class TodoItem(BaseModel):
     # === Execution ===
     tool: str  # 실행할 도구명
     tool_params: dict[str, Any] = Field(default_factory=dict)
-
-    # === Classification (V2) ===
-    layer: Literal["execution"] = "execution"
+    agent: str = ""  # 실행 에이전트 (collection_agent/preprocessing_agent/...)
 
     # === Status ===
     status: Literal[
@@ -66,8 +65,6 @@ class TodoItem(BaseModel):
 
     # === Execution Config ===
     timeout_sec: int = 300
-    max_retries: int = 3
-    retry_count: int = 0
 
     # === Approval ===
     requires_approval: bool = False
@@ -116,13 +113,12 @@ class TodoItem(BaseModel):
         )
 
     def with_error(self, error_message: str) -> "TodoItem":
-        """에러가 포함된 새 인스턴스 반환"""
+        """에러가 포함된 새 인스턴스 반환 (spec §2.4: final 상태, 재시도 없음)"""
         return self.model_copy(
             update={
                 "status": "failed",
                 "error_message": error_message,
                 "completed_at": datetime.utcnow(),
-                "retry_count": self.retry_count + 1,
                 "version": self.version + 1,
             }
         )

@@ -27,6 +27,8 @@ class AgentState(TypedDict, total=False):
         session_id: 세션 식별자
         user_input: 사용자 입력
         language: 언어 코드 ("ko", "en", "ja")
+        client_id: 클라이언트 식별자 (선택)
+        user_id: 사용자 식별자 (선택)
 
         cognitive_result: CognitiveOutput.model_dump()
         planning_result: PlanningOutput.model_dump()
@@ -38,6 +40,7 @@ class AgentState(TypedDict, total=False):
 
         error: 에러 메시지
         hitl_pending: 현재 대기 중인 HITL 요청
+        session_memory: 세션 레벨 메모리 (Memory Manager 연동)
 
         trace: 실행 트레이스 로그 (append-only)
     """
@@ -46,6 +49,8 @@ class AgentState(TypedDict, total=False):
     session_id: str
     user_input: str
     language: str  # "ko", "en", "ja"
+    client_id: Optional[str]
+    user_id: Optional[str]
 
     # ─── Layer Results (구조화된 dict) ───
     cognitive_result: dict[str, Any]
@@ -63,6 +68,9 @@ class AgentState(TypedDict, total=False):
     # ─── HITL ───
     hitl_pending: Optional[dict[str, Any]]
 
+    # ─── Memory ───
+    session_memory: dict[str, Any]
+
     # ─── Learning (비침습적) ───
     trace: Annotated[list[dict[str, Any]], trace_reducer]
 
@@ -71,6 +79,8 @@ def create_initial_state(
     session_id: str,
     user_input: str,
     language: str = "ko",
+    client_id: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> AgentState:
     """초기 상태 생성
 
@@ -78,6 +88,8 @@ def create_initial_state(
         session_id: 세션 ID
         user_input: 사용자 입력
         language: 언어 코드
+        client_id: 클라이언트 식별자
+        user_id: 사용자 식별자
 
     Returns:
         초기화된 AgentState
@@ -86,6 +98,8 @@ def create_initial_state(
         session_id=session_id,
         user_input=user_input,
         language=language,
+        client_id=client_id,
+        user_id=user_id,
         cognitive_result={},
         planning_result={},
         execution_results={},
@@ -94,5 +108,6 @@ def create_initial_state(
         todos=[],
         error=None,
         hitl_pending=None,
+        session_memory={},
         trace=[],
     )

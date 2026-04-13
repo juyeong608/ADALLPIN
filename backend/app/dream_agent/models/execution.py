@@ -31,16 +31,22 @@ class ExecutionResult(BaseModel):
 class ExecutionContext(BaseModel):
     """실행 컨텍스트 (도구에 전달)"""
 
+    # === Identity ===
     session_id: str
     plan_id: str
+    client_id: Optional[str] = None
+    user_id: Optional[str] = None
+
+    # === Locale ===
     language: str = "ko"
 
-    # 이전 Todo 결과 참조
+    # === Context ===
     previous_results: dict[str, Any] = Field(default_factory=dict)
+    session_memory: dict[str, Any] = Field(default_factory=dict)
 
-    # 공유 데이터
+    # === 공유 데이터 ===
     collected_data: Optional[dict[str, Any]] = None
     preprocessed_data: Optional[dict[str, Any]] = None
 
-    # Metadata
+    # === Metadata ===
     metadata: dict[str, Any] = Field(default_factory=dict)

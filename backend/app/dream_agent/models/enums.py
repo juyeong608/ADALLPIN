@@ -46,12 +46,16 @@ class Layer(str, Enum):
 
 
 class ExecutionStrategy(str, Enum):
-    """실행 전략 (V2 신규)"""
+    """실행 전략
+
+    Execution Layer가 Plan의 DAG를 분석하여 동적으로 결정.
+    """
     SINGLE = "single"          # 단일 Todo 실행
-    SEQUENTIAL = "sequential"  # 순차 실행
-    PARALLEL = "parallel"      # 병렬 실행 (Send API)
-    SWARM = "swarm"            # 동적 스웜
-    CYCLIC = "cyclic"          # 반복 실행
+    SEQUENTIAL = "sequential"  # 의존성 체인 순차 실행
+    PARALLEL = "parallel"      # 독립 Todo 동시 실행 (asyncio.gather, 향후 Send API)
+    FAN_OUT = "fan_out"        # 같은 Tool을 N개 파라미터로 동시 실행
+    CYCLIC = "cyclic"          # 품질 기준까지 반복 실행 (Phase 3+)
+    SWARM = "swarm"            # 의사결정 실험 도구 (POC~MVP 백그라운드, MVP 제거 예정)
 
 
 class TodoStatus(str, Enum):
