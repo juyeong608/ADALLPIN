@@ -18,7 +18,6 @@ import yaml
 from app.core.logging import get_logger
 from app.dream_agent.llm_manager import get_llm_client
 from app.dream_agent.models import (
-    ExecutionStrategy,
     Intent,
     Plan,
     PlanStatus,
@@ -232,6 +231,7 @@ class PlanGenerator:
             todo = TodoItem(
                 task=td.get("task", f"Task {idx + 1}"),
                 description=td.get("description"),
+                agent=td.get("agent", ""),
                 tool=td.get("tool", "unknown"),
                 tool_params=td.get("tool_params", {}),
                 priority=td.get("priority", idx + 1),
@@ -265,19 +265,13 @@ class PlanGenerator:
             todo.id: todo.depends_on for todo in updated_todos
         }
 
-        # 전략
-        strategy_str = step2_result.get("strategy_hint", "sequential")
-        try:
-            strategy = ExecutionStrategy(strategy_str)
-        except ValueError:
-            strategy = ExecutionStrategy.SEQUENTIAL
-
+        # 전략은 Execution이 DAG 분석으로 결정 (spec §2.4)
+        # Planning의 strategy_hint는 프롬프트 레벨 힌트일 뿐, Plan에 저장하지 않음
         return Plan(
             session_id=session_id,
             status=PlanStatus.DRAFT,
             todos=updated_todos,
             dependency_graph=dependency_graph,
-            strategy=strategy,
             estimated_duration_sec=step2_result.get("estimated_duration_sec", 60),
             estimated_cost_usd=step2_result.get("estimated_cost", 0.0),
             mermaid_diagram=step2_result.get("mermaid_diagram"),

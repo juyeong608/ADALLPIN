@@ -131,6 +131,7 @@ JSON으로 응답하세요.
         elif action == "add":
             new_todo = TodoItem(
                 task=params.get("task", "새 작업"),
+                agent=params.get("agent", ""),
                 tool=params.get("tool", "unknown"),
                 priority=params.get("priority", 5),
                 plan_id=plan.plan_id,

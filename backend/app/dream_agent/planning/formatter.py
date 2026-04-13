@@ -8,7 +8,7 @@ Planning 산출물을 3종으로 포맷:
 Reference: docs/agent_specs/main_graph_state_spec_v1.2.md §2.1
 """
 
-from typing import Any
+from typing import Any, Optional
 
 from app.core.logging import get_logger
 from app.dream_agent.models import Plan
@@ -33,21 +33,25 @@ class PlanFormatter:
     def to_visualization(
         self,
         plan: Plan,
-        step2_raw: dict[str, Any],
+        step2_raw: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """시각화용 Plan 요약 생성
 
         채팅/UI에서 사용자가 "이 계획으로 진행할까요?"를 판단하는 데 사용.
+        V3: todo.agent를 직접 참조 (step2_raw는 호환성 유지 목적).
 
         Args:
             plan: 파싱된 Plan 모델
-            step2_raw: Step 2 LLM 원본 (agent 필드 참조)
+            step2_raw: Step 2 LLM 원본 (선택, 호환성 유지용)
 
         Returns:
             시각화용 dict (state["plan"]["visualization"]에 저장)
-        """
-        raw_todos = step2_raw.get("todos", [])
 
+        Note:
+            전략(strategy)은 Execution Layer가 DAG 분석으로 결정하므로
+            visualization에 포함하지 않음. Execution 실행 후 execution_results
+            또는 별도 state 필드를 통해 전달.
+        """
         # todo_id → step 번호 매핑 (1-based)
         id_to_step: dict[str, int] = {}
         for idx, todo in enumerate(plan.todos):
@@ -55,8 +59,8 @@ class PlanFormatter:
 
         steps = []
         for idx, todo in enumerate(plan.todos):
-            raw_agent = raw_todos[idx].get("agent", "") if idx < len(raw_todos) else ""
-            display_agent = AGENT_DISPLAY_NAMES.get(raw_agent, raw_agent)
+            agent_id = todo.agent
+            display_agent = AGENT_DISPLAY_NAMES.get(agent_id, agent_id)
 
             # depends_on UUID → step 번호 변환
             dep_steps = [
@@ -70,7 +74,7 @@ class PlanFormatter:
                 "label": todo.task,
                 "description": todo.description or "",
                 "agent": display_agent,
-                "agent_id": raw_agent,
+                "agent_id": agent_id,
                 "tool": todo.tool,
                 "depends_on_steps": dep_steps,
                 "requires_approval": todo.requires_approval,
@@ -80,7 +84,6 @@ class PlanFormatter:
             "summary": plan.intent_summary or "",
             "total_steps": len(steps),
             "estimated_duration_sec": plan.estimated_duration_sec,
-            "strategy": plan.strategy.value if plan.strategy else "sequential",
             "steps": steps,
             "mermaid_diagram": self.to_mermaid(plan, step2_raw),
         }
@@ -158,25 +161,25 @@ class PlanFormatter:
     def to_mermaid(
         self,
         plan: Plan,
-        step2_raw: dict[str, Any],
+        step2_raw: Optional[dict[str, Any]] = None,
     ) -> str:
         """Mermaid 다이어그램 생성
 
+        V3: todo.agent 직접 참조 (step2_raw는 호환성 유지).
+
         Args:
             plan: Plan 모델
-            step2_raw: Step 2 원본 (agent 필드 참조)
+            step2_raw: Step 2 원본 (선택, 호환성 유지용)
 
         Returns:
             Mermaid 다이어그램 문자열
         """
-        raw_todos = step2_raw.get("todos", [])
         lines = ["graph TD"]
 
         # 노드 정의
         for idx, todo in enumerate(plan.todos):
             node_id = f"T{idx}"
-            raw_agent = raw_todos[idx].get("agent", "") if idx < len(raw_todos) else ""
-            short_agent = raw_agent.replace("_agent", "") if raw_agent else "?"
+            short_agent = todo.agent.replace("_agent", "") if todo.agent else "?"
             label = f"{todo.task}\\n[{short_agent}]"
             lines.append(f"  {node_id}[\"{label}\"]")
 
@@ -203,8 +206,7 @@ class PlanFormatter:
         }
 
         for idx, todo in enumerate(plan.todos):
-            raw_agent = raw_todos[idx].get("agent", "") if idx < len(raw_todos) else ""
-            color = agent_colors.get(raw_agent, "#607D8B")
+            color = agent_colors.get(todo.agent, "#607D8B")
             lines.append(f"  style T{idx} fill:{color},color:white")
 
         return "\n".join(lines)

@@ -176,7 +176,6 @@ async def planning_node(state: AgentState) -> Command[Any]:
             "Planning node completed → execution",
             session_id=session_id,
             todo_count=len(plan.todos),
-            strategy=plan.strategy.value,
             retries=retries,
             processing_time_ms=processing_time,
         )
