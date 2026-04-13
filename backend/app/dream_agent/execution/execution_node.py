@@ -1,189 +1,245 @@
-"""Execution Layer Node
+"""Execution Layer Node — 진입점
 
-실제 구현 (Phase 2)
+책임:
+  - LangGraph 노드 함수 (async execution_node)
+  - 입력 검증 (Plan / Todos / Tool / DAG) — Trust but verify
+  - Orchestrator 호출 → 배치 실행
+  - 결과 집계 + Todo 상태 전이 (private helper)
+  - 다음 goto 결정 (execution 루프 / response / __end__)
 
-Reference: docs/specs/ARCHITECTURE.md#Execution-Layer
+에러 정책 (spec §2.4):
+  - Todo 실패 시 재시도 없이 즉시 failed
+  - 전체 실행 중단 (goto="__end__")
+
+Reference: docs/agent_specs/system_architecture_spec_v1.3.md §2.4
 """
 
-from datetime import datetime
 from typing import Any
 
 from langgraph.types import Command
 
 from app.core.logging import get_logger
-from app.dream_agent.execution.strategy import ExecutionCoordinator, StrategyDecider
-from app.dream_agent.execution.supervisor import ExecutionSupervisor
-from app.dream_agent.models import ExecutionContext, ExecutionResult, Plan, TodoItem
+from app.dream_agent.execution.orchestrator import Orchestrator
+from app.dream_agent.models import ExecutionResult, Plan, TodoItem
 from app.dream_agent.states.agent_state import AgentState
+from app.dream_agent.tools.registry import get_registry
 
 logger = get_logger(__name__)
 
 
 async def execution_node(state: AgentState) -> Command[Any]:
-    """Execution Layer 노드 함수
-
-    역할:
-    1. 실행 가능한 Todo 찾기 (의존성 충족)
-    2. Todo 실행 (Supervisor 통해)
-    3. 결과 저장
-    4. 모든 Todo 완료 시 response로
+    """Execution Layer 노드
 
     Args:
         state: 현재 AgentState
 
     Returns:
-        Command with execution_results, todos update
+        Command — goto 경로:
+          - "execution": 남은 Todo 있음 (루프)
+          - "response": 모든 Todo 완료
+          - "__end__": 에러 발생 (재시도 없음)
     """
-    logger.info(
-        "Execution node started",
-        session_id=state.get("session_id"),
-    )
-
     session_id = state.get("session_id", "")
-    plan_data = state.get("plan", {})
-    todos_data = state.get("todos", [])
-    execution_results = state.get("execution_results", {})
+    logger.info("Execution node started", session_id=session_id)
 
-    # 컴포넌트 초기화
-    supervisor = ExecutionSupervisor()
-    coordinator = ExecutionCoordinator()
-
-    # 완료된 Todo IDs (execution_results에 있는 것 + status가 completed인 것)
-    completed_ids = set(execution_results.keys())
-    for t in todos_data:
-        if t.get("status") == "completed":
-            completed_ids.add(t["id"])
-
-    # 실행 가능한 Todo 찾기
-    ready_todos = []
-    for todo_dict in todos_data:
-        # 이미 완료됨
-        if todo_dict["id"] in completed_ids:
-            continue
-
-        # 상태 확인
-        if todo_dict.get("status") not in ("pending", None):
-            continue
-
-        # 의존성 확인
-        depends_on = todo_dict.get("depends_on", [])
-        if all(dep_id in completed_ids for dep_id in depends_on):
-            ready_todos.append(todo_dict)
-
-    # 원래 순서 유지 (리스트에 나타난 순서대로)
-    # priority 정렬 제거 - 사용자가 보기에 자연스러운 순서로 실행
-
-    if not ready_todos:
-        # 실행할 Todo 없음 → response로
-        logger.info(
-            "No ready todos, moving to response",
+    # 1. 입력 검증 (4-part)
+    errors = _validate_input(state)
+    if errors:
+        logger.error(
+            "Execution input validation failed",
             session_id=session_id,
-            completed_count=len(completed_ids),
-            total_count=len(todos_data),
+            errors=errors,
         )
-
         return Command(
-            update={},
-            goto="response",
+            update={"error": f"Execution 입력 검증 실패: {'; '.join(errors)}"},
+            goto="__end__",
         )
 
-    # 실행 컨텍스트 생성
-    context = ExecutionContext(
-        session_id=session_id,
-        plan_id=plan_data.get("plan_id", ""),
-        language=state.get("language", "ko"),
-        previous_results={k: v.get("data", {}) for k, v in execution_results.items()},
-    )
+    # 2. Plan 복원 (Pydantic model_validator가 DAG 자동 검증)
+    try:
+        plan = _restore_plan(state)
+    except Exception as e:
+        logger.error("Plan 복원 실패", session_id=session_id, error=str(e))
+        return Command(
+            update={"error": f"Plan 복원 실패: {e}"},
+            goto="__end__",
+        )
 
-    # 첫 번째 ready todo 실행
-    # TODO: Phase 2+ 에서 Send API로 병렬 실행
-    todo_dict = ready_todos[0]
-    todo = _dict_to_todo(todo_dict)
+    # 3. Orchestrator 실행
+    orchestrator = Orchestrator()
+    try:
+        batch_results = await orchestrator.execute_batch(plan, state)
+    except Exception as e:
+        logger.exception("Orchestrator 실행 에러", session_id=session_id)
+        return Command(
+            update={"error": f"Orchestrator 에러: {e}"},
+            goto="__end__",
+        )
+
+    # 실행할 Todo가 없는데 여기 도달 → 이상 상태
+    if not batch_results:
+        logger.warning(
+            "No todos executed (empty batch)",
+            session_id=session_id,
+        )
+        remaining_pending = _count_pending_todos(state)
+        goto = "execution" if remaining_pending > 0 else "response"
+        return Command(update={}, goto=goto)
+
+    # 4. 결과 집계 + Todo 상태 전이
+    updated_state = _collect_results(state, batch_results)
+
+    # 5. 다음 goto 결정
+    goto = _decide_next(updated_state, batch_results)
 
     logger.info(
-        "Executing todo",
+        "Execution node step completed",
         session_id=session_id,
-        todo_id=todo.id,
-        tool=todo.tool,
-        ready_count=len(ready_todos),
+        batch_size=len(batch_results),
+        success_count=sum(1 for r in batch_results if r.success),
+        failed_count=sum(1 for r in batch_results if not r.success),
+        goto=goto,
+    )
+    return Command(update=updated_state, goto=goto)
+
+
+# =================================================================
+# Private helpers
+# =================================================================
+
+
+def _validate_input(state: AgentState) -> list[str]:
+    """입력 검증 (4-part)
+
+    spec §2.4:
+      1. Plan 존재
+      2. Todos 존재 (>=1)
+      3. Tool 유효성 (카탈로그 존재)
+      4. DAG 유효성 (Plan 모델 복원 시 자동 검증됨)
+
+    Returns:
+        에러 메시지 리스트 (빈 리스트면 검증 통과)
+    """
+    errors: list[str] = []
+
+    plan_dict = state.get("plan")
+    if not plan_dict:
+        errors.append("Plan이 비어있음")
+        return errors  # Plan 없으면 이후 검증 불가
+
+    todos = state.get("todos") or []
+    if len(todos) == 0:
+        errors.append("Todo가 0개 (최소 1개 필요)")
+        return errors
+
+    # Tool 유효성
+    try:
+        registry = get_registry()
+    except Exception as e:
+        errors.append(f"ToolRegistry 로드 실패: {e}")
+        return errors
+
+    for idx, todo_dict in enumerate(todos):
+        tool_name = todo_dict.get("tool", "")
+        if not tool_name:
+            errors.append(f"Todo[{idx}]: tool 이름 비어있음")
+        elif not registry.exists(tool_name):
+            errors.append(f"Todo[{idx}]: 알 수 없는 tool '{tool_name}'")
+
+    return errors
+
+
+def _restore_plan(state: AgentState) -> Plan:
+    """state["plan"] + state["todos"] → Plan 모델 복원
+
+    Plan의 @model_validator가 DAG 검증을 자동 수행.
+    순환/미참조/자기참조 있으면 ValidationError.
+    """
+    plan_dict = state.get("plan") or {}
+    todos_list = state.get("todos") or []
+
+    # Todos dict → TodoItem 복원
+    todos = [TodoItem(**td) for td in todos_list]
+
+    return Plan(
+        plan_id=plan_dict.get("plan_id") or "",
+        session_id=plan_dict.get("session_id") or state.get("session_id", ""),
+        todos=todos,
+        dependency_graph=plan_dict.get("dependency_graph") or {},
+        estimated_duration_sec=plan_dict.get("estimated_duration_sec", 0),
+        estimated_cost_usd=plan_dict.get("estimated_cost_usd", 0.0),
+        mermaid_diagram=plan_dict.get("mermaid_diagram"),
+        intent_summary=plan_dict.get("intent_summary", ""),
     )
 
-    # 실행 전 in_progress 상태로 업데이트하기 위한 Command 반환
-    # 이렇게 하면 프론트엔드가 즉시 상태 변경을 볼 수 있음
-    in_progress_todo = {
-        **todo_dict,
-        "status": "in_progress",
-        "started_at": datetime.utcnow().isoformat(),
-    }
 
-    # 실행
-    result = await supervisor.execute(todo, context)
+def _collect_results(
+    state: AgentState,
+    batch_results: list[ExecutionResult],
+) -> dict[str, Any]:
+    """ExecutionResult → execution_results + Todo 상태 전이
 
-    # Todo 상태 업데이트
-    updated_todo_dict = {
-        **todo_dict,
-        "status": "completed" if result.success else "failed",
-        "result": result.data if result.success else None,
-        "error_message": result.error if not result.success else None,
-        "completed_at": datetime.utcnow().isoformat(),
-        "version": todo_dict.get("version", 1) + 1,
-    }
+    state 업데이트:
+      - execution_results[todo_id] = result.model_dump()
+      - todos[i].status = completed / failed
+      - todos[i].completed_at, result, error_message 채움
+    """
+    execution_results: dict[str, Any] = dict(state.get("execution_results") or {})
+    todos_list: list[dict[str, Any]] = list(state.get("todos") or [])
 
-    # 실패 시 재시도 카운트 증가
-    if not result.success:
-        updated_todo_dict["retry_count"] = todo_dict.get("retry_count", 0) + 1
+    for result in batch_results:
+        # execution_results 갱신
+        execution_results[result.todo_id] = result.model_dump(mode="json")
 
-        # 재시도 가능하면 pending으로 복구
-        max_retries = todo_dict.get("max_retries", 3)
-        if updated_todo_dict["retry_count"] < max_retries:
-            updated_todo_dict["status"] = "pending"
-            logger.info(
-                "Todo will be retried",
-                todo_id=todo.id,
-                retry_count=updated_todo_dict["retry_count"],
+        # Todo 상태 전이
+        for idx, todo_dict in enumerate(todos_list):
+            if todo_dict.get("id") != result.todo_id:
+                continue
+
+            new_status = "completed" if result.success else "failed"
+            updated = dict(todo_dict)
+            updated["status"] = new_status
+            updated["completed_at"] = (
+                result.completed_at.isoformat() if result.completed_at else None
             )
+            if result.success:
+                updated["result"] = result.data
+            else:
+                updated["error_message"] = result.error
+            todos_list[idx] = updated
+            break
 
-    # 남은 pending 확인
-    new_completed_ids = completed_ids | {todo.id} if result.success else completed_ids
-    remaining_pending = sum(
-        1 for t in todos_data
-        if t["id"] not in new_completed_ids and t.get("status") in ("pending", None)
-    )
-
-    # 다음 노드 결정
-    next_node = "execution" if remaining_pending > 0 else "response"
-
-    logger.info(
-        "Todo execution completed",
-        session_id=session_id,
-        todo_id=todo.id,
-        success=result.success,
-        remaining_pending=remaining_pending,
-        next_node=next_node,
-    )
-
-    return Command(
-        update={
-            "execution_results": {todo.id: result.model_dump()},
-            "todos": [updated_todo_dict],
-        },
-        goto=next_node,
-    )
+    return {
+        "todos": todos_list,
+        "execution_results": execution_results,
+    }
 
 
-def _dict_to_todo(todo_dict: dict[str, Any]) -> TodoItem:
-    """dict를 TodoItem으로 변환"""
-    return TodoItem(
-        id=todo_dict["id"],
-        plan_id=todo_dict.get("plan_id"),
-        task=todo_dict.get("task", ""),
-        description=todo_dict.get("description"),
-        tool=todo_dict.get("tool", "unknown"),
-        tool_params=todo_dict.get("tool_params", {}),
-        status=todo_dict.get("status", "pending"),
-        priority=todo_dict.get("priority", 5),
-        depends_on=todo_dict.get("depends_on", []),
-        timeout_sec=todo_dict.get("timeout_sec", 300),
-        max_retries=todo_dict.get("max_retries", 3),
-        retry_count=todo_dict.get("retry_count", 0),
-    )
+def _decide_next(
+    updated_state: dict[str, Any],
+    batch_results: list[ExecutionResult],
+) -> str:
+    """다음 goto 결정
+
+    spec §2.4 에러 정책:
+      - 실패 1개라도 있으면 → "__end__" (재시도 없음, 즉시 중단)
+      - 남은 pending Todo → "execution" (루프)
+      - 모두 완료 → "response"
+    """
+    # 실패 체크
+    if any(not r.success for r in batch_results):
+        return "__end__"
+
+    # 남은 pending Todo 확인
+    todos = updated_state.get("todos") or []
+    remaining = [t for t in todos if t.get("status") == "pending"]
+    if remaining:
+        return "execution"
+
+    return "response"
+
+
+def _count_pending_todos(state: AgentState) -> int:
+    """state["todos"]에서 pending 개수"""
+    todos = state.get("todos") or []
+    return sum(1 for t in todos if t.get("status") == "pending")
