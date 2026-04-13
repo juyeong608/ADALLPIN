@@ -5,8 +5,8 @@
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
 | 진행상태 | 작업중 |
-| 버전 | v1.03 |
-| 최종 수정일 | 2026-04-09 |
+| 버전 | v1.05 |
+| 최종 수정일 | 2026-04-13 |
 
 ---
 
@@ -360,7 +360,7 @@ cognitive_result (Intent)
 - 전문 Agent에게 Todo를 배분하고 실행 조율
 - 실행 결과 수집 및 Todo 상태 업데이트
 - HITL interrupt 처리 (실행 중 사용자 확인)
-- 실패 시 재시도 / fallback 처리
+- 실패 시 즉시 전체 중단 (재시도 없음 — 3차 자동화 단계에서 재평가)
 
 **하지 않는 것:**
 - Todo 자체를 만들거나 변경 (→ Planning 또는 TodoManager)
@@ -369,13 +369,17 @@ cognitive_result (Intent)
 
 #### 실행 전략
 
-| 전략 | 조건 | 동작 |
-|------|------|------|
-| **단일(single)** | Todo 1개 | 직접 실행 |
-| **직렬(sequential)** | 의존성 체인 존재 | 하나씩 순차 실행 |
-| **병렬(parallel)** | 독립 Todo 그룹 존재 | Send API로 동시 실행 |
-| **fan-out** | 같은 Tool을 파라미터만 바꿔 N번 | 다수 Send 동시 실행 |
-| **루프(cyclic)** | 품질 기준 충족까지 반복 | 재진입 루프 |
+| 전략 | 조건 | 동작 | POC |
+|------|------|------|-----|
+| **단일(single)** | Todo 1개 | 직접 실행 | ✅ |
+| **직렬(sequential)** | 의존성 체인 존재 | 하나씩 순차 실행 | ✅ |
+| **병렬(parallel)** | 독립 Todo 그룹 존재 | asyncio.gather (2차 이후 Send API) | ✅ |
+| **fan-out** | 같은 Tool을 파라미터만 바꿔 N번 | 다수 동시 실행 | ✅ |
+| **루프(cyclic)** | 품질 기준 충족까지 반복 | 재진입 루프 | ❌ 3차+ |
+| **swarm** | 의사결정 실험 도구 (실행 전략 아님) | POC~MVP 백그라운드 실험. MVP 제거 예정. 여러 전문가 에이전트가 경쟁 → 학습 데이터로 축적 → LLM 파인튜닝 | ❌ |
+
+> **SWARM 재정의**: 실행 전략이 아니라 **의사결정 실험 도구**. 실제 서비스에서는 리소스 과다로 사용 불가.
+> Execution은 SWARM 전략 만나면 SEQUENTIAL로 폴백 + 경고 로그.
 
 #### 실행 Agent 조율 흐름
 
@@ -443,9 +447,12 @@ plan, todos
 
 | 검증 항목 | 기준 | 실패 시 |
 |----------|------|--------|
-| 결과 존재 | Tool이 결과를 반환했는가 | 재시도 (최대 2회) → 실패 시 전체 중단 |
-| 결과 형태 | 예상 출력 형태와 일치하는가 | 재시도 → 전체 중단 |
-| 타임아웃 | Tool 실행이 제한 시간 내 완료되었는가 | 전체 중단 |
+| 결과 존재 | Tool이 결과를 반환했는가 | 즉시 failed → 전체 중단 |
+| 결과 형태 | 예상 출력 형태와 일치하는가 | 즉시 failed → 전체 중단 |
+| 타임아웃 | Tool 실행이 제한 시간 내 완료되었는가 | 즉시 failed → 전체 중단 |
+
+> **재시도 없음** — spec §2.4 에러 처리 방침 준수. 디버깅 우선.
+> 3차 자동화 단계에서 재시도 도입 재평가.
 
 #### 실행 Agent 목록 (Tool 그룹)
 
@@ -748,13 +755,15 @@ Todo Manager → HITL Manager: 호출 불가 (순환 의존 금지)
 #### 상태 전이
 
 ```
-pending ──→ in_progress ──→ completed  (최종)
-        ──→ blocked          ──→ failed
+pending ──→ in_progress ──→ completed  (final)
+        ──→ blocked          ──→ failed       (final)
         ──→ needs_approval
-        ──→ cancelled        failed ──→ pending (재시도)
-        ──→ skipped                 ──→ skipped
-                                    ──→ cancelled
+        ──→ cancelled
+        ──→ skipped
 ```
+
+> **failed는 final 상태** — 재시도 없이 즉시 중단 (spec §2.4).
+> 3차 자동화 단계에서 failed → pending 전이 도입 재평가.
 
 #### HITL-Todo 협력
 
@@ -1130,3 +1139,4 @@ HITL 모든 결정 마케터 확인   → 패턴 학습으로 자동 추천     
 | v1.02 | 2026-04-09 | 도윤 | `data_analysis_agent`를 `collection_agent`/`preprocessing_agent`/`analysis_agent` 3개로 분리. Plan 예시, Agent 목록, 실행 흐름 예시 동기화 |
 | v1.03 | 2026-04-09 | 도윤 | ADALLPIN 기능 명세서 흡수. (1) `pdf_agent` 신설 → 7개 Agent로 확장. (2) `report_agent` 역할 축소 (분석 결과 종합 + LLM 스토리). (3) §9 단계별 로드맵(POC/MVP/자동화) 부록 추가. (4) 기존 §9 → §10로 이동 |
 | v1.04 | 2026-04-10 | 도윤 | (1) §2.3 논리 검증에 전체 7 agent 순서(image/video 포함) 추가. (2) §7.3 ToolRegistry 인터페이스 명세 신설 (메서드/ToolSpec 필드/컨벤션 기반 매핑). (3) §3 Orchestrator → System Graph 리네임 + OrchestratorConfig → SystemGraphConfig |
+| v1.05 | 2026-04-13 | 도윤 | Execution Layer v4.1 반영: (1) §2.4 실행 전략 테이블에 SWARM 추가(의사결정 실험 도구로 재정의, MVP 제거 예정). (2) §2.4 "하는 것"의 재시도 표현 제거, Tool 결과 검증 표 "재시도 2회" → "즉시 failed" 변경. (3) §4.4 Todo 상태 전이 다이어그램 failed를 final로 명시 (spec §2.4 준수) |
