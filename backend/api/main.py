@@ -54,7 +54,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
-        description="Dream Agent V2 - 4-Layer Hand-off Architecture AI Agent",
+        description="ADALLPIN — 4-Layer Hand-off Architecture AI Agent for Performance Marketing",
         lifespan=lifespan,
     )
 

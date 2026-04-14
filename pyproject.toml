@@ -1,7 +1,7 @@
 [project]
-name = "moadream"
+name = "adallpin"
 version = "0.1.0"
-description = "ML Automation + Insight + Marketing Agent with LangGraph - [프로젝트명_moaDREAM]"
+description = "ADALLPIN — Performance Marketing AI Agent (LangGraph 4-Layer Hand-off Architecture)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

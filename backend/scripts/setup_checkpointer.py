@@ -29,28 +29,37 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-# .env에서 설정 로드 시도
+# ========================================
+# 설정: .env의 CHECKPOINT_DB_URI에서 동적 추출
+# ========================================
+from urllib.parse import urlparse
+
 try:
     from app.core.config import settings
     CHECKPOINT_DB_URI = settings.CHECKPOINT_DB_URI
 except ImportError:
     CHECKPOINT_DB_URI = None
 
+# 기본값 (settings 로드 실패 시 폴백)
+_DEFAULT_URI = "postgresql://postgres:postgres@localhost:5432/adallpin"
+if not CHECKPOINT_DB_URI:
+    CHECKPOINT_DB_URI = _DEFAULT_URI
 
-# ========================================
-# 기본 설정 (환경변수 없을 때 사용)
-# ========================================
-POSTGRES_HOST = "localhost"
-POSTGRES_PORT = 5432
-POSTGRES_USER = "postgres"
-POSTGRES_PASSWORD = "root1234"  # 기본값 - 실제 환경에 맞게 수정
-DATABASE_NAME = "dream_agent"
+# URI 파싱 (postgresql+psycopg:// 도 지원)
+_uri_for_parse = CHECKPOINT_DB_URI.replace("postgresql+psycopg", "postgresql")
+_parsed = urlparse(_uri_for_parse)
 
-# 연결 문자열
-ADMIN_CONN_STRING = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/postgres"
+POSTGRES_HOST = _parsed.hostname or "localhost"
+POSTGRES_PORT = _parsed.port or 5432
+POSTGRES_USER = _parsed.username or "postgres"
+POSTGRES_PASSWORD = _parsed.password or ""
+DATABASE_NAME = (_parsed.path or "/adallpin").lstrip("/") or "adallpin"
 
-if CHECKPOINT_DB_URI is None:
-    CHECKPOINT_DB_URI = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{DATABASE_NAME}"
+# Admin 접속 (postgres 시스템 DB) — DB 생성용
+ADMIN_CONN_STRING = (
+    f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@"
+    f"{POSTGRES_HOST}:{POSTGRES_PORT}/postgres"
+)
 
 
 def create_database():
@@ -158,7 +167,7 @@ def verify_setup():
 async def main():
     """메인 실행 함수"""
     print("=" * 60)
-    print("Dream Agent V2 - Checkpoint Database Setup")
+    print("ADALLPIN - Checkpoint Database Setup")
     print("=" * 60)
 
     # 1. 데이터베이스 생성

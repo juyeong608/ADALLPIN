@@ -3,22 +3,27 @@
 pydantic-settings 기반 환경 설정
 """
 
+from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 프로젝트 루트의 .env를 cwd 무관하게 로드
+# config.py = backend/app/core/config.py → parents[3] = repo root
+_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
 
 class Settings(BaseSettings):
     """애플리케이션 설정"""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_ENV_FILE) if _ENV_FILE.exists() else ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
     )
 
     # === App ===
-    APP_NAME: str = "Dream Agent V2"
+    APP_NAME: str = "ADALLPIN"
     APP_VERSION: str = "2.0.0"
     DEBUG: bool = False
     ENVIRONMENT: str = "development"  # development, staging, production

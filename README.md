@@ -1,4 +1,4 @@
-# moaDREAM
+# ADALLPIN
 
 ML Automation + Insight + Marketing Agent with LangGraph
 
@@ -105,5 +105,4 @@ uv run python run_all_tests.py
 ## 환경 변수
 
 `.env.example`을 `.env`로 복사하고 필요한 값을 설정하세요.
-# moadream
-# minddream
+# adallpin

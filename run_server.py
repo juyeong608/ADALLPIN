@@ -24,7 +24,7 @@ import uvicorn
 from app.core.config import settings
 
 if __name__ == "__main__":
-    print(f"\n  moaDREAM server starting at http://localhost:{settings.PORT}\n")
+    print(f"\n  ADALLPIN server starting at http://localhost:{settings.PORT}\n")
     print(f"  Debug mode: {settings.DEBUG}")
     print(f"  Backend path: {backend_path}")
     uvicorn.run(
