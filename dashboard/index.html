@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Dream Agent — POC Dashboard</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+      margin: 0; padding: 24px;
+      background: #0f1115; color: #e6e6e6;
+      max-width: 1100px; margin: 0 auto;
+    }
+    h1 { font-size: 18px; margin: 0 0 16px; color: #7dd3fc; }
+    h2 { font-size: 14px; margin: 16px 0 8px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
+    .row { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+    textarea {
+      flex: 1; min-height: 64px; padding: 10px 12px;
+      background: #1a1d24; color: #e6e6e6; border: 1px solid #2a2e38; border-radius: 6px;
+      font-family: inherit; font-size: 14px; resize: vertical;
+    }
+    button {
+      padding: 10px 20px; background: #2563eb; color: white;
+      border: 0; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #4b5563; cursor: not-allowed; }
+    .status {
+      display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px;
+      background: #374151; margin-left: 8px;
+    }
+    .status.connected { background: #065f46; }
+    .status.running { background: #92400e; }
+    .status.complete { background: #1e40af; }
+    .status.error { background: #991b1b; }
+
+    .panel {
+      background: #1a1d24; border: 1px solid #2a2e38; border-radius: 8px;
+      padding: 14px 16px; margin-bottom: 12px;
+    }
+    .log-line {
+      font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px;
+      padding: 4px 0; border-bottom: 1px solid #1f242c; line-height: 1.5;
+    }
+    .log-line:last-child { border-bottom: 0; }
+    .log-line.layer { color: #7dd3fc; }
+    .log-line.todo { color: #fbbf24; }
+    .log-line.error { color: #f87171; }
+    .log-line.info { color: #94a3b8; }
+    .log-line .ts { color: #4b5563; margin-right: 8px; }
+
+    .insight {
+      padding: 8px 12px; margin: 6px 0; background: #1f242c; border-left: 3px solid;
+      border-radius: 4px;
+    }
+    .insight.high { border-color: #ef4444; }
+    .insight.medium { border-color: #f59e0b; }
+    .insight.low { border-color: #6b7280; }
+    .insight .t { font-weight: 600; margin-bottom: 2px; }
+    .insight .d { font-size: 13px; color: #cbd5e1; }
+    .insight .e { font-size: 11px; color: #6b7280; margin-top: 4px; }
+
+    .kw-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .kw { padding: 3px 10px; background: #1f242c; border-radius: 12px; font-size: 12px; }
+    .kw .c { color: #7dd3fc; margin-left: 4px; }
+
+    .sentiment-bars { display: flex; gap: 2px; height: 24px; border-radius: 4px; overflow: hidden; }
+    .sentiment-bars .bar { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
+    .bar.pos { background: #16a34a; }
+    .bar.neu { background: #6b7280; }
+    .bar.neg { background: #dc2626; }
+
+    .summary { font-size: 16px; color: #fbbf24; padding: 10px 0; line-height: 1.6; }
+    .report { white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: #d1d5db; }
+    pre { background: #0f1115; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 11px; color: #9ca3af; }
+    details > summary { cursor: pointer; color: #94a3b8; font-size: 12px; padding: 4px 0; }
+  </style>
+</head>
+<body>
+  <h1>🌙 Dream Agent — POC Dashboard <span id="ws-status" class="status">disconnected</span></h1>
+
+  <div class="row">
+    <textarea id="input">블루밍글로우 네이버 리뷰 감성 분석하고 보고서 만들어줘</textarea>
+    <button id="run-btn" onclick="run()">실행</button>
+  </div>
+
+  <h2>📋 진행 로그</h2>
+  <div id="log" class="panel"></div>
+
+  <h2>📊 결과</h2>
+  <div id="result-area">
+    <div class="panel" style="color:#6b7280">실행을 시작하면 결과가 여기에 표시됩니다.</div>
+  </div>
+
+  <script>
+    const sessionId = "sess_" + Math.random().toString(36).slice(2, 10);
+    const wsUrl = `ws://${location.host}/api/agent/ws/${sessionId}`;
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (cls, text) => {
+      const s = $("ws-status");
+      s.className = "status " + cls;
+      s.textContent = text;
+    };
+    const log = (cls, text) => {
+      const ts = new Date().toLocaleTimeString();
+      const line = document.createElement("div");
+      line.className = "log-line " + cls;
+      line.innerHTML = `<span class="ts">${ts}</span>${text}`;
+      $("log").appendChild(line);
+      $("log").scrollTop = $("log").scrollHeight;
+    };
+
+    let ws;
+    function connect() {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => { setStatus("connected", "connected · " + sessionId); log("info", "WebSocket 연결됨"); };
+      ws.onclose = () => { setStatus("error", "disconnected"); log("error", "연결 끊김"); };
+      ws.onerror = () => log("error", "WebSocket 에러");
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        handleMessage(msg);
+      };
+    }
+
+    function run() {
+      $("run-btn").disabled = true;
+      $("log").innerHTML = "";
+      $("result-area").innerHTML = '<div class="panel" style="color:#6b7280">실행 중...</div>';
+      setStatus("running", "running");
+      const text = $("input").value.trim();
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        log("error", "WebSocket 미연결 - 새로 연결 시도");
+        connect();
+        setTimeout(() => ws.send(text), 500);
+      } else {
+        ws.send(text);
+      }
+    }
+
+    function handleMessage(msg) {
+      switch (msg.type) {
+        case "connected":
+          log("info", `세션: ${msg.session_id}`);
+          break;
+        case "layer_start":
+          log("layer", `▸ Layer 시작: ${msg.layer}`);
+          break;
+        case "layer_complete":
+          log("layer", `✓ Layer 완료: ${msg.layer}`);
+          break;
+        case "todo_started":
+        case "todo_update":
+          log("todo", `• Todo: ${JSON.stringify(msg.data || msg)}`);
+          break;
+        case "execution_progress":
+          log("todo", `• 진행: ${JSON.stringify(msg)}`);
+          break;
+        case "complete":
+          setStatus("complete", "complete");
+          log("info", "✅ 완료");
+          renderResult(msg.result);
+          $("run-btn").disabled = false;
+          break;
+        case "error":
+          setStatus("error", "error");
+          log("error", "❌ " + (msg.error || JSON.stringify(msg)));
+          $("run-btn").disabled = false;
+          break;
+        default:
+          log("info", `[${msg.type}] ${JSON.stringify(msg).slice(0, 200)}`);
+      }
+    }
+
+    function renderResult(result) {
+      const r = result || {};
+      // 결과 구조는 ResponsePayload 또는 execution_results 둘 다 대응
+      const exec = r.execution_results || r.executions || [];
+      const findKey = (key) => {
+        for (const item of exec) {
+          const data = item.data || item.output || item;
+          if (data && data[key] !== undefined) return data[key];
+        }
+        return null;
+      };
+
+      const sentiment = findKey("sentiment_distribution") || r.sentiment_distribution;
+      const keywords = findKey("top_keywords") || r.top_keywords;
+      const insights = findKey("insights") || r.insights;
+      const report = findKey("report_text") || r.report_text || r.text;
+      const summary = findKey("summary") || r.summary;
+
+      const html = [];
+      if (summary) html.push(`<div class="panel"><h2>📌 한 줄 요약</h2><div class="summary">${escape(summary)}</div></div>`);
+      if (sentiment) {
+        const p = sentiment.positive || 0, nu = sentiment.neutral || 0, ng = sentiment.negative || 0;
+        html.push(`<div class="panel"><h2>💬 감성 분포 (${sentiment.total_count || ""}건)</h2>
+          <div class="sentiment-bars">
+            <div class="bar pos" style="flex:${p}">긍정 ${p}%</div>
+            <div class="bar neu" style="flex:${nu}">중립 ${nu}%</div>
+            <div class="bar neg" style="flex:${ng}">부정 ${ng}%</div>
+          </div></div>`);
+      }
+      if (insights && insights.length) {
+        const items = insights.map(i =>
+          `<div class="insight ${i.importance||'medium'}">
+             <div class="t">[${i.importance||'?'}] ${escape(i.title||'')}</div>
+             <div class="d">${escape(i.description||'')}</div>
+             ${i.evidence ? `<div class="e">근거: ${escape(i.evidence)}</div>` : ''}
+           </div>`).join("");
+        html.push(`<div class="panel"><h2>💡 인사이트</h2>${items}</div>`);
+      }
+      if (keywords && keywords.length) {
+        const items = keywords.map(k =>
+          `<span class="kw">${escape(k.keyword||k)}<span class="c">${k.count||""}</span></span>`).join("");
+        html.push(`<div class="panel"><h2>🔑 키워드</h2><div class="kw-list">${items}</div></div>`);
+      }
+      if (report) html.push(`<div class="panel"><h2>📄 보고서</h2><div class="report">${escape(report)}</div></div>`);
+
+      html.push(`<div class="panel"><details><summary>🛠 Raw AgentState</summary><pre>${escape(JSON.stringify(r, null, 2))}</pre></details></div>`);
+      $("result-area").innerHTML = html.join("");
+    }
+
+    function escape(s) {
+      return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

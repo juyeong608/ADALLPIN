@@ -75,18 +75,26 @@ def create_app() -> FastAPI:
     app.include_router(agent_router, prefix="/api")
     app.include_router(hitl_router, prefix="/api")
 
-    # Static files - frontend dashboard
+    # Static files - frontend dashboard (legacy)
     frontend_path = Path(__file__).parent.parent.parent / "frontend"
     if frontend_path.exists():
         app.mount("/static", StaticFiles(directory=str(frontend_path)), name="static")
 
-        # Root route - serve dashboard
-        @app.get("/")
-        async def read_root():
-            dashboard_file = frontend_path / "dashboard.html"
-            if dashboard_file.exists():
-                return FileResponse(str(dashboard_file))
-            return {"message": "Dashboard not found"}
+    # POC Dashboard (단일 HTML, 의존성 0)
+    dashboard_path = Path(__file__).parent.parent.parent / "dashboard"
+    if dashboard_path.exists():
+        app.mount("/dashboard", StaticFiles(directory=str(dashboard_path), html=True), name="dashboard")
+
+    @app.get("/")
+    async def read_root():
+        # POC dashboard 우선
+        dashboard_index = dashboard_path / "index.html"
+        if dashboard_index.exists():
+            return FileResponse(str(dashboard_index))
+        legacy = frontend_path / "dashboard.html"
+        if legacy.exists():
+            return FileResponse(str(legacy))
+        return {"message": "Dashboard not found"}
 
     return app
 
