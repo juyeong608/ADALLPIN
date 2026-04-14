@@ -1,0 +1,33 @@
+name: naver_collector
+description: "네이버 블로그/카페/쇼핑 리뷰 수집 (POC: mock CSV 로드)"
+version: "0.1.0"
+category: data
+
+parameters:
+  - name: brand
+    type: string
+    required: true
+    description: 브랜드명 (예 "블루밍글로우")
+  - name: period
+    type: string
+    required: false
+    default: "30d"
+    description: 수집 기간 (30d / 7d / all)
+  - name: limit
+    type: integer
+    required: false
+    default: 100
+    description: 최대 수집 행 수
+
+timeout_sec: 30
+max_retries: 2
+requires_approval: false
+
+dependencies: []
+produces:
+  - raw_reviews
+
+has_cost: false
+estimated_cost: 0.0
+
+tags: [collection, naver, mock]

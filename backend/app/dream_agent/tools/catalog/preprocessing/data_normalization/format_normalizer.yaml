@@ -1,0 +1,26 @@
+name: format_normalizer
+description: "채널별 상이한 컬럼/값 포맷을 통일 스키마로 매핑 (POC: 리뷰 도메인)"
+version: "0.1.0"
+category: data
+
+parameters:
+  - name: domain
+    type: string
+    required: false
+    default: "review"
+    description: "매핑 룰셋 선택 (review / ads / trend)"
+
+timeout_sec: 30
+max_retries: 1
+requires_approval: false
+
+dependencies:
+  - naver_collector
+
+produces:
+  - normalized_reviews
+
+has_cost: false
+estimated_cost: 0.0
+
+tags: [preprocessing, normalization, schema]
