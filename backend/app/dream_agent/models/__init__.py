@@ -22,6 +22,19 @@ from app.dream_agent.models.plan import Plan, PlanChange, PlanVersion
 from app.dream_agent.models.response import Attachment, ResponsePayload
 from app.dream_agent.models.todo import TodoItem, validate_transition
 from app.dream_agent.models.tool import ToolParameter, ToolSpec
+from app.dream_agent.models.domain import (
+    ChannelPerformance,
+    CleanedText,
+    Creative,
+    Importance,
+    Insight,
+    KeywordItem,
+    NormalizedReview,
+    Review,
+    Sentiment,
+    SentimentDistribution,
+    SentimentItem,
+)
 
 __all__ = [
     # Enums
@@ -57,4 +70,16 @@ __all__ = [
     # Tool
     "ToolSpec",
     "ToolParameter",
+    # Domain (POC Tool I/O)
+    "Sentiment",
+    "Importance",
+    "Review",
+    "NormalizedReview",
+    "CleanedText",
+    "SentimentItem",
+    "SentimentDistribution",
+    "KeywordItem",
+    "Insight",
+    "ChannelPerformance",
+    "Creative",
 ]
