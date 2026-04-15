@@ -42,11 +42,19 @@ class FormatNormalizer(BaseTool):
         context: ExecutionContext,
     ) -> dict[str, Any]:
         merged = self.merge_params(params)
-        domain = merged.get("domain", "review")
+        raw_domain = merged.get("domain", "review")
+
+        # 도메인 별칭 정규화 (한글↔영문 등 LLM이 생성한 값 수용)
+        DOMAIN_ALIASES = {
+            "review": "review", "리뷰": "review", "reviews": "review",
+            "ads": "ads", "광고": "ads", "advertising": "ads",
+            "trend": "trend", "트렌드": "trend", "trends": "trend",
+        }
+        domain = DOMAIN_ALIASES.get(str(raw_domain).strip().lower(), "review")
 
         if domain != "review":
             # POC에서는 review 도메인만 지원
-            logger.warning("format_normalizer: unsupported domain", domain=domain)
+            logger.warning("format_normalizer: unsupported domain (falling back to review)", domain=raw_domain)
 
         raw = find_in_previous(context.previous_results, "raw_reviews") or []
 
