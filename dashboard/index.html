@@ -93,8 +93,9 @@
   </div>
 
   <script>
-    const sessionId = "sess_" + Math.random().toString(36).slice(2, 10);
-    const wsUrl = `ws://${location.host}/api/agent/ws/${sessionId}`;
+    const userId = "demo";
+    const wsUrl = `ws://${location.host}/ws/stream?user_id=${userId}`;
+    let sessionId = null;  // 서버가 매 실행마다 발급
     const $ = (id) => document.getElementById(id);
     const setStatus = (cls, text) => {
       const s = $("ws-status");
@@ -113,7 +114,7 @@
     let ws;
     function connect() {
       ws = new WebSocket(wsUrl);
-      ws.onopen = () => { setStatus("connected", "connected · " + sessionId); log("info", "WebSocket 연결됨"); };
+      ws.onopen = () => { setStatus("connected", "connected · " + userId); log("info", "WebSocket 연결됨"); };
       ws.onclose = () => { setStatus("error", "disconnected"); log("error", "연결 끊김"); };
       ws.onerror = () => log("error", "WebSocket 에러");
       ws.onmessage = (e) => {
@@ -128,29 +129,32 @@
       $("result-area").innerHTML = '<div class="panel" style="color:#6b7280">실행 중...</div>';
       setStatus("running", "running");
       const text = $("input").value.trim();
+      const payload = JSON.stringify({type: "start", message: text, language: "ko"});
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         log("error", "WebSocket 미연결 - 새로 연결 시도");
         connect();
-        setTimeout(() => ws.send(text), 500);
+        setTimeout(() => ws.send(payload), 500);
       } else {
-        ws.send(text);
+        ws.send(payload);
       }
     }
 
     function handleMessage(msg) {
+      const d = msg.data || {};
       switch (msg.type) {
         case "connected":
-          log("info", `세션: ${msg.session_id}`);
+          sessionId = msg.session_id;
+          log("info", `세션: ${sessionId}`);
           break;
         case "layer_start":
-          log("layer", `▸ Layer 시작: ${msg.layer}`);
+          log("layer", `▸ Layer 시작: ${d.layer || msg.layer}`);
           break;
         case "layer_complete":
-          log("layer", `✓ Layer 완료: ${msg.layer}`);
+          log("layer", `✓ Layer 완료: ${d.layer || msg.layer}`);
           break;
         case "todo_started":
         case "todo_update":
-          log("todo", `• Todo: ${JSON.stringify(msg.data || msg)}`);
+          log("todo", `• Todo: ${JSON.stringify(d)}`);
           break;
         case "execution_progress":
           log("todo", `• 진행: ${JSON.stringify(msg)}`);
@@ -158,41 +162,55 @@
         case "complete":
           setStatus("complete", "complete");
           log("info", "✅ 완료");
-          renderResult(msg.result);
+          renderResult(d.result, d.execution_results);
           $("run-btn").disabled = false;
           break;
         case "error":
           setStatus("error", "error");
-          log("error", "❌ " + (msg.error || JSON.stringify(msg)));
+          log("error", "❌ " + (d.message || d.code || JSON.stringify(msg)));
           $("run-btn").disabled = false;
+          break;
+        case "pong":
           break;
         default:
           log("info", `[${msg.type}] ${JSON.stringify(msg).slice(0, 200)}`);
       }
     }
 
-    function renderResult(result) {
+    function renderResult(result, executionResults) {
       const r = result || {};
-      // 결과 구조는 ResponsePayload 또는 execution_results 둘 다 대응
-      const exec = r.execution_results || r.executions || [];
-      const findKey = (key) => {
-        for (const item of exec) {
-          const data = item.data || item.output || item;
-          if (data && data[key] !== undefined) return data[key];
+      const response = r.response || r;  // response_result.response 또는 flat
+      const exec = executionResults || {};
+
+      // Tool 실행 결과에서 특정 키 찾기 (execution_results는 {todo_id: {data: {...}}} 구조)
+      const findInExec = (key) => {
+        for (const todoId in exec) {
+          const entry = exec[todoId] || {};
+          const data = entry.data || entry.result || entry;
+          if (data && typeof data === "object" && data[key] !== undefined) return data[key];
+          // 한 단계 더 깊이
+          if (data && data.data && data.data[key] !== undefined) return data.data[key];
         }
         return null;
       };
 
-      const sentiment = findKey("sentiment_distribution") || r.sentiment_distribution;
-      const keywords = findKey("top_keywords") || r.top_keywords;
-      const insights = findKey("insights") || r.insights;
-      const report = findKey("report_text") || r.report_text || r.text;
-      const summary = findKey("summary") || r.summary;
+      const sentiment = findInExec("sentiment_distribution");
+      const keywords = findInExec("top_keywords");
+      const insights = findInExec("insights");
+      const report = response.text || findInExec("report_text");
+      const summary = response.summary || findInExec("summary");
+      const nextActions = response.next_actions;
 
       const html = [];
-      if (summary) html.push(`<div class="panel"><h2>📌 한 줄 요약</h2><div class="summary">${escape(summary)}</div></div>`);
+
+      if (summary) {
+        html.push(`<div class="panel"><h2>📌 한 줄 요약</h2><div class="summary">${escape(summary)}</div></div>`);
+      }
+
       if (sentiment) {
-        const p = sentiment.positive || 0, nu = sentiment.neutral || 0, ng = sentiment.negative || 0;
+        const p = Number(sentiment.positive) || 0;
+        const nu = Number(sentiment.neutral) || 0;
+        const ng = Number(sentiment.negative) || 0;
         html.push(`<div class="panel"><h2>💬 감성 분포 (${sentiment.total_count || ""}건)</h2>
           <div class="sentiment-bars">
             <div class="bar pos" style="flex:${p}">긍정 ${p}%</div>
@@ -200,6 +218,7 @@
             <div class="bar neg" style="flex:${ng}">부정 ${ng}%</div>
           </div></div>`);
       }
+
       if (insights && insights.length) {
         const items = insights.map(i =>
           `<div class="insight ${i.importance||'medium'}">
@@ -209,14 +228,29 @@
            </div>`).join("");
         html.push(`<div class="panel"><h2>💡 인사이트</h2>${items}</div>`);
       }
+
       if (keywords && keywords.length) {
         const items = keywords.map(k =>
           `<span class="kw">${escape(k.keyword||k)}<span class="c">${k.count||""}</span></span>`).join("");
         html.push(`<div class="panel"><h2>🔑 키워드</h2><div class="kw-list">${items}</div></div>`);
       }
-      if (report) html.push(`<div class="panel"><h2>📄 보고서</h2><div class="report">${escape(report)}</div></div>`);
 
-      html.push(`<div class="panel"><details><summary>🛠 Raw AgentState</summary><pre>${escape(JSON.stringify(r, null, 2))}</pre></details></div>`);
+      if (nextActions && nextActions.length) {
+        const items = nextActions.map(a => `<li>${escape(a)}</li>`).join("");
+        html.push(`<div class="panel"><h2>🎯 다음 액션</h2><ul>${items}</ul></div>`);
+      }
+
+      if (report) {
+        // 간단 마크다운: #, ##, **굵게** 처리
+        const rendered = escape(report)
+          .replace(/^### (.*$)/gm, '<h3>$1</h3>')
+          .replace(/^## (.*$)/gm, '<h2 style="color:#7dd3fc;font-size:15px;margin-top:12px">$1</h2>')
+          .replace(/^# (.*$)/gm, '<h1 style="color:#fbbf24;font-size:17px">$1</h1>')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        html.push(`<div class="panel"><h2>📄 보고서</h2><div class="report">${rendered}</div></div>`);
+      }
+
+      html.push(`<div class="panel"><details><summary>🛠 Raw (result + execution_results)</summary><pre>${escape(JSON.stringify({result: r, execution_results: exec}, null, 2))}</pre></details></div>`);
       $("result-area").innerHTML = html.join("");
     }
 
