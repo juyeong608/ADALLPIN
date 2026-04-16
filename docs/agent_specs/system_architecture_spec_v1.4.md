@@ -4,10 +4,10 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | **검증 완료** (POC E2E 통과) |
-| 버전 | **v1.4** |
+| 진행상태 | **검증 완료** (POC E2E 통과, Sprint 0~8) |
+| 버전 | **v1.4.1** |
 | 최종 수정일 | 2026-04-16 |
-| 이전 버전 | v1.3 (2026-04-13) |
+| 이전 버전 | v1.3 (2026-04-13), v1.4 (2026-04-16 초판) |
 
 ---
 
@@ -29,6 +29,7 @@ v1.3 → v1.4는 **구현 검증을 통해 확정된 설계를 공식 문서화*
 | **Scheduler 레이어** | 고려 | **도입 안 함** (책임 3개 레이어 분산) |
 | **구현 노드** | 4 (1 레이어 = 1 노드) | **14 개념 / 4 실제 LangGraph 노드** |
 | **학습 데이터** | 언급 없음 | **명시** (`(raw_input, structured_query)` 페어 누적) |
+| **레이어 파일 구조 (v1.4.1, Sprint 8)** | 노드 함수가 `system_graph/builder.py`에 집약 | **각 레이어 폴더에 `{layer}_stage.py` 분산** (`cognitive/cognitive_stage.py` 등) — 독립 관리 |
 
 ### 추가된 섹션
 
@@ -563,14 +564,21 @@ Response는 Execution 데이터 품질 이슈를 **사용자에게 솔직히 전
 
 ## 3. System Graph
 
-### 3.1 그래프 구조
+### 3.1 그래프 구조 (v1.4.1 파일 배치 반영)
 
 ```python
-# 실제 LangGraph 노드 4개 (내부에 개념 14단계)
-graph.add_node("cognitive", cognitive_node)      # 내부: ①②③④⑤
-graph.add_node("planning",  planning_node)        # 내부: ⑥⑦⑧⑨
-graph.add_node("execution", execution_node)       # 내부: ⑩⑪⑫
-graph.add_node("response",  response_node)        # 내부: ⑬⑭
+# 실제 LangGraph 노드 4개 (내부에 개념 14단계).
+# 각 stage 함수는 해당 레이어 폴더의 {layer}_stage.py에 정의됨 (Sprint 8).
+
+from app.dream_agent.cognitive.cognitive_stage  import cognitive_stage    # 내부: ①②③④⑤
+from app.dream_agent.planning.planning_stage    import planning_stage     # 내부: ⑥⑦⑧⑨
+from app.dream_agent.execution.execution_stage  import execution_stage    # 내부: ⑩⑪⑫
+from app.dream_agent.response.response_stage    import response_stage     # 내부: ⑬⑭
+
+graph.add_node("cognitive", cognitive_stage)   # 노드 이름 문자열 유지 (대시보드 호환)
+graph.add_node("planning",  planning_stage)
+graph.add_node("execution", execution_stage)
+graph.add_node("response",  response_stage)
 
 # 엣지
 START → cognitive
@@ -579,6 +587,11 @@ planning  →[Command]→ execution | response | __end__   # tasks=[] skip
 execution →[Command]→ response | __end__
 response  →[Command]→ __end__
 ```
+
+**2-계층 분리 원칙** (Sprint 8 확정):
+- `{layer}_stage.py` = 파이프라인 단계 (LangGraph Command 인터페이스, state ↔ Command 변환)
+- `{layer}/planner.py`, `executor.py`, `responder.py` = 비즈니스 로직 서비스 클래스 (LLM 호출, Pydantic 변환, 도메인 로직)
+- `system_graph/builder.py` = 4 stage import + StateGraph 조립 (~40줄)
 
 ### 3.2 LangGraph Primitives
 
@@ -993,4 +1006,5 @@ HITL 모든 결정 확인        → 패턴 학습으로 자동 추천    → �
 | v1.03 | 2026-04-09 | 도윤 | pdf_agent 신설(7 Agent), POC/MVP/자동화 로드맵 흡수 |
 | v1.04 | 2026-04-10 | 도윤 | 논리 검증 전체 7 agent 순서, ToolRegistry 인터페이스 명세, SystemGraphConfig rename |
 | v1.05 | 2026-04-13 | 도윤 | v1.3 최종. Intent 모델 기반 |
-| **v1.4** | **2026-04-16** | **도윤 + Sprint 0~6** | **대규모 업데이트 — v2 재설계 공식화**: StructuredQuery 도입, TaskType 17 enum, 3-Level Team/Agent/Tool 계층, AgentPool Eager Init, DAG 기반 병렬 실행 자동 추론, ExecutionStrategy enum 제거, Scheduler 레이어 미도입 결정, Planning 4-Step, Stub Tool mock 처리, 3-Tier 스케일링 전략, 정직성 원칙, 학습 데이터 축적 계획, preprocessing 체인 필수 규칙 (Sprint 6) |
+| v1.4 | 2026-04-16 | 도윤 + Sprint 0~6 | **대규모 업데이트 — v2 재설계 공식화**: StructuredQuery 도입, TaskType 17 enum, 3-Level Team/Agent/Tool 계층, AgentPool Eager Init, DAG 기반 병렬 실행 자동 추론, ExecutionStrategy enum 제거, Scheduler 레이어 미도입 결정, Planning 4-Step, Stub Tool mock 처리, 3-Tier 스케일링 전략, 정직성 원칙, 학습 데이터 축적 계획, preprocessing 체인 필수 규칙 (Sprint 6) |
+| **v1.4.1** | **2026-04-16** | **도윤 + Sprint 7~8** | **Sprint 7**: 50 쿼리 E2E 회귀 76% 통과 (layer별 건강도 확인). <br>**Sprint 8**: 각 레이어 폴더에 `{layer}_stage.py` 분리 (builder.py 집약 → 레이어별 독립 관리). 함수명 `*_node` → `*_stage`. LangGraph add_node 문자열 인자("cognitive" 등)는 유지 (대시보드 호환). builder.py 220줄 → 40줄 축약. Breaking change 0. |
