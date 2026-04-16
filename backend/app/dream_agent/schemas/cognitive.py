@@ -30,3 +30,7 @@ class CognitiveOutput(BaseModel):
 
     # V2: 다음 레이어 힌트
     suggested_tools: list[str] = Field(default_factory=list)
+
+    # Ambiguity 탐지 결과 (Planning에서 활용 — 대상 불분명 / 기간 누락 등)
+    # 형식: {is_ambiguous: bool, ambiguity_types: list[str], severity: str, clarification_question: str|None}
+    ambiguity: dict[str, Any] = Field(default_factory=dict)

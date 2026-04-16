@@ -116,7 +116,12 @@ async def cognitive_node(state: AgentState) -> Command[Any]:
                 )
 
         # === 모호성 탐지 ===
-        needs_clarification = clarifier.needs_clarification(intent, raw_result)
+        # detect()를 한 번만 호출하여 결과를 양쪽 흐름에 모두 활용 (state에 저장)
+        ambiguity = clarifier.detector.detect(intent, raw_result)
+        needs_clarification = (
+            ambiguity.get("is_ambiguous", False)
+            and ambiguity.get("severity") in ("medium", "high")
+        )
 
         if needs_clarification:
             question = clarifier.get_clarification_question(intent, raw_result)
@@ -130,6 +135,7 @@ async def cognitive_node(state: AgentState) -> Command[Any]:
                 question=question,
                 context_summary=raw_result.get("context_summary", ""),
                 start_time=start_time,
+                ambiguity=ambiguity,
             )
 
         # === 정상 흐름: Planning으로 진행 ===
@@ -142,6 +148,7 @@ async def cognitive_node(state: AgentState) -> Command[Any]:
             context_summary=raw_result.get("context_summary", ""),
             processing_time_ms=processing_time,
             suggested_tools=_suggest_tools(intent),
+            ambiguity=ambiguity,
         )
 
         logger.info(
@@ -190,6 +197,7 @@ def _build_clarification_response(
     context_summary: str,
     start_time: float,
     error: str | None = None,
+    ambiguity: dict | None = None,
 ) -> Command[Any]:
     """명확화 응답 빌드 — goto="response" (Planning 스킵)
 
@@ -205,6 +213,7 @@ def _build_clarification_response(
         context_summary=context_summary,
         processing_time_ms=processing_time,
         suggested_tools=[],
+        ambiguity=ambiguity or {},
     )
 
     update: dict[str, Any] = {"cognitive_result": output.model_dump()}

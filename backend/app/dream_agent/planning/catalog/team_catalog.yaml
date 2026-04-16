@@ -1,0 +1,265 @@
+# ==============================================================
+# Team/Agent/Tool Catalog (POC)
+# ==============================================================
+#
+# 3-Level 계층: Team → Agent → Tool
+# Planning의 LLM이 이 카탈로그를 참조해 StructuredQuery의 tasks[]를
+# Todo[] + DAG로 변환한다.
+#
+# Reference:
+# - docs/.claude/4layer_system/system_architecture.md
+# - backend/app/dream_agent/schemas/structured_query.py  (TaskType enum)
+#
+# 표기:
+#   status: implemented  — 현재 POC에 실제 구현 있음
+#   status: stub         — 아직 미구현 (Sprint 2에서는 Todo 계획만 생성,
+#                          Execution은 skip 또는 mock)
+# ==============================================================
+
+teams:
+
+  # ─────────────────────────────────────────────────────────────
+  # 1팀 — 분석팀 (Analysis Team)
+  # 순차 파이프라인: 수집 → 전처리 → 분석 → 보고서 → PDF
+  # ─────────────────────────────────────────────────────────────
+  analysis_team:
+    description: "데이터 수집부터 분석·보고서·PDF까지 순차 파이프라인"
+    agents:
+
+      collection_agent:
+        description: "채널별 리뷰/성과 데이터 수집"
+        handles_tasks: [data_collection]
+        tools:
+          - name: naver_collector
+            status: implemented
+            description: "네이버 블로그/카페/쇼핑 리뷰 수집"
+            params_required: [brand]
+            params_optional: [product, period, count]
+            produces: [raw_reviews]
+          - name: youtube_collector
+            status: stub
+            description: "유튜브 리뷰/댓글 수집"
+            params_required: [brand]
+            params_optional: [period, count]
+            produces: [raw_reviews]
+          - name: coupang_collector
+            status: stub
+            description: "쿠팡 상품 리뷰 수집"
+            params_required: [brand]
+            params_optional: [product, period]
+            produces: [raw_reviews]
+          - name: oliveyoung_collector
+            status: stub
+            description: "올리브영 상품 리뷰 수집"
+            params_required: [brand]
+            params_optional: [product]
+            produces: [raw_reviews]
+
+      preprocessing_agent:
+        description: "수집된 데이터 전처리 (정규화 + 텍스트 정제)"
+        handles_tasks: [data_preprocessing]
+        tools:
+          - name: format_normalizer
+            status: implemented
+            description: "다양한 소스의 데이터를 표준 포맷으로 정규화"
+            params_required: [source_data]
+            produces: [normalized_data]
+          - name: text_preprocessor
+            status: implemented
+            description: "한글 텍스트 정제·토큰화"
+            params_required: [normalized_data]
+            produces: [preprocessed_text]
+
+      analysis_agent:
+        description: "감성/키워드/트렌드/경쟁사 분석"
+        handles_tasks:
+          - sentiment_analysis
+          - keyword_extraction
+          - trend_analysis
+          - competitor_comparison
+          - causal_analysis
+        tools:
+          - name: sentiment_analyzer
+            status: implemented
+            description: "한국어 감성 분석 (pos/neu/neg 비율)"
+            params_required: [preprocessed_text]
+            produces: [sentiment_result]
+          - name: keyword_extractor
+            status: implemented
+            description: "키워드/빈도 추출 (TF-IDF, KR-WordRank)"
+            params_required: [preprocessed_text]
+            params_optional: [top_k]
+            produces: [keyword_result]
+          - name: insight_extractor
+            status: implemented
+            description: "LLM 기반 인사이트 추출 (분석 결과 → 의미)"
+            params_required: [sentiment_result, keyword_result]
+            produces: [insight_result]
+          - name: trend_analyzer
+            status: stub
+            description: "시간대별 트렌드 분석"
+            params_required: [preprocessed_text, period]
+            produces: [trend_result]
+          - name: competitor_comparator
+            status: stub
+            description: "브랜드 간 비교 분석"
+            params_required: [preprocessed_text, competitors]
+            produces: [comparison_result]
+
+      report_agent:
+        description: "분석 결과 종합 + LLM 보고서 작성"
+        handles_tasks:
+          - insight_generation
+          - report_generation
+          - summary_generation
+        tools:
+          - name: report_writer
+            status: implemented
+            description: "마크다운 형식 상세 보고서 작성"
+            params_required: [analysis_results]
+            produces: [report_markdown]
+          - name: summary_generator
+            status: implemented
+            description: "짧은 요약 생성"
+            params_required: [analysis_results]
+            produces: [summary_text]
+
+      pdf_agent:
+        description: "PDF 렌더링 + 차트 생성"
+        handles_tasks: [report_generation]  # report + PDF 동시 요청 시
+        tools:
+          - name: pdf_renderer
+            status: stub
+            description: "마크다운 보고서를 PDF로 렌더링"
+            params_required: [report_markdown]
+            produces: [pdf_file_path]
+          - name: chart_generator
+            status: stub
+            description: "분석 결과 차트 생성 (PNG)"
+            params_required: [analysis_results]
+            produces: [chart_image_paths]
+
+  # ─────────────────────────────────────────────────────────────
+  # 2팀 — 크리에이티브팀 (Creative Team)
+  # 병렬/분기: 이미지/영상/카피/소재 독립 작업
+  # ─────────────────────────────────────────────────────────────
+  creative_team:
+    description: "광고 이미지/영상 스토리보드/카피/소재 생성"
+    agents:
+
+      image_agent:
+        description: "이미지 생성·편집"
+        handles_tasks:
+          - image_generation
+          - image_editing
+        tools:
+          - name: image_generator
+            status: stub
+            description: "AI 기반 광고 이미지 생성"
+            params_required: [brand]
+            params_optional: [theme, season, count, style]
+            produces: [image_paths]
+          - name: image_resizer
+            status: stub
+            description: "이미지 사이즈 변경 (규격별)"
+            params_required: [source_image, target_size]
+            produces: [resized_image_paths]
+          - name: thumbnail_creator
+            status: stub
+            description: "썸네일 생성 (SNS용)"
+            params_required: [source_image]
+            produces: [thumbnail_paths]
+
+      video_agent:
+        description: "영상 기획·스토리보드"
+        handles_tasks: [video_storyboard]
+        tools:
+          - name: storyboard_creator
+            status: stub
+            description: "광고 영상 스토리보드 기획 (컷 단위)"
+            params_required: [brand]
+            params_optional: [duration, theme]
+            produces: [storyboard]
+          - name: video_image_generator
+            status: stub
+            description: "스토리보드 컷별 이미지 생성"
+            params_required: [storyboard]
+            produces: [cut_images]
+
+      copy_agent:
+        description: "슬로건·카피 문구 생성"
+        handles_tasks: [copy_generation]
+        tools:
+          - name: slogan_writer
+            status: stub
+            description: "광고 슬로건 생성 (복수)"
+            params_required: [brand]
+            params_optional: [theme, count, tone]
+            produces: [slogans]
+          - name: copy_generator
+            status: stub
+            description: "광고 카피 문구 생성 (헤드라인/바디)"
+            params_required: [brand]
+            params_optional: [channel, format]
+            produces: [copies]
+
+      material_agent:
+        description: "기존 소재 변형·베리에이션"
+        handles_tasks: [material_variation]
+        tools:
+          - name: material_modifier
+            status: stub
+            description: "기존 소재 변형"
+            params_required: [source_material]
+            params_optional: [modification_type]
+            produces: [modified_material]
+          - name: variation_generator
+            status: stub
+            description: "소재 베리에이션 생성 (N개)"
+            params_required: [source_material]
+            params_optional: [count]
+            produces: [variations]
+
+  # ─────────────────────────────────────────────────────────────
+  # 3팀 — 운영팀 (Operations Team) — MVP+
+  # ─────────────────────────────────────────────────────────────
+  # operations_team: (POC 범위 외, Sprint 2에서는 포함하지 않음)
+
+# ==============================================================
+# Task → Agent 기본 매핑 힌트 (LLM이 참조하는 가이드, 강제 아님)
+# ==============================================================
+
+task_agent_hints:
+  data_collection:        collection_agent
+  data_preprocessing:     preprocessing_agent
+  sentiment_analysis:     analysis_agent
+  keyword_extraction:     analysis_agent
+  trend_analysis:         analysis_agent
+  competitor_comparison:  analysis_agent
+  causal_analysis:        analysis_agent
+  insight_generation:     report_agent
+  report_generation:      [report_agent, pdf_agent]   # 둘 다 참여
+  summary_generation:     report_agent
+  image_generation:       image_agent
+  image_editing:          image_agent
+  video_storyboard:       video_agent
+  copy_generation:        copy_agent
+  material_variation:     material_agent
+  factual_lookup:         null   # Tool 불필요, LLM 직접 답변
+
+# ==============================================================
+# 암묵적 선행 의존성 (Planning이 자동 삽입)
+# ==============================================================
+
+implicit_prerequisites:
+  # 분석 계열 task들은 전부 data_collection + data_preprocessing 선행 필요
+  - tasks_requiring_data:
+      [sentiment_analysis, keyword_extraction, trend_analysis,
+       competitor_comparison, causal_analysis, insight_generation]
+    prerequisites: [data_collection, data_preprocessing]
+
+  # 보고서 생성은 최소 1개 분석 결과 선행 필요
+  - tasks_requiring_analysis:
+      [report_generation, summary_generation]
+    prerequisites_at_least_one:
+      [sentiment_analysis, keyword_extraction, insight_generation, trend_analysis]
