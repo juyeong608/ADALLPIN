@@ -7,6 +7,8 @@
 - 이벤트 5종: connected / layer_start / layer_complete / complete / error
 
 Phase 3+에서 ConnectionManager/CallbackHandler/hitl 채널로 확장.
+
+Sprint 5에서 4-Layer v2 그래프로 전환 (Cognitive→Planning→Execution→Response, StructuredQuery 기반).
 """
 
 from __future__ import annotations
@@ -19,8 +21,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from app.core.logging import get_logger
-from app.dream_agent.states.agent_state import create_initial_state
-from app.dream_agent.system_graph import get_agent
+from app.dream_agent.system_graph.builder import build_graph
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -64,6 +65,18 @@ async def _safe_send(websocket: WebSocket, message: dict) -> None:
     safe_message = _json_safe(message)
     text = json.dumps(safe_message, ensure_ascii=False, allow_nan=False)
     await websocket.send_text(text)
+
+
+# 그래프 싱글톤 (서버 프로세스당 1회 compile)
+_graph_instance = None
+
+
+def _get_graph():
+    global _graph_instance
+    if _graph_instance is None:
+        _graph_instance = build_graph()
+        logger.info("ws_stream: 4-layer graph compiled (singleton)")
+    return _graph_instance
 
 
 @router.websocket("/ws/stream")
@@ -149,23 +162,24 @@ async def _run_agent(
     )
 
     try:
-        agent = await get_agent()
-        state = create_initial_state(
-            session_id=session_id,
-            user_input=message,
-            language=language,
-            user_id=user_id,
-        )
+        agent = _get_graph()
+        initial_state = {
+            "user_input": message,
+            "language": language,
+            "session_id": session_id,
+        }
+        # POC: in-memory (checkpointer 없음). thread_id만 전달 (무해).
         config = {"configurable": {"thread_id": session_id}}
 
         final_state: dict = {}
 
-        async for chunk in agent.astream(state, config=config):
+        async for chunk in agent.astream(initial_state, config=config):
             for node_name, node_output in chunk.items():
                 if node_name == "__end__":
                     continue
 
-                layer = node_name.replace("_node", "")
+                # v2 노드명은 이미 cognitive/planning/execution/response (suffix 없음)
+                layer = node_name
 
                 await _safe_send(websocket, {
                     "type": "layer_start",
@@ -186,10 +200,11 @@ async def _run_agent(
                 if isinstance(node_output, dict):
                     final_state.update(node_output)
 
-        # 최종 응답 추출
-        response_result = final_state.get("response_result", {}) if final_state else {}
-        # execution_results도 결과에 포함 (대시보드가 sentiment/keywords 추출 가능하도록)
-        execution_results = final_state.get("execution_results", {}) if final_state else {}
+        # v2 최종 응답 추출 (필드명 변경: response_result → response, execution_results → execution_result)
+        response_payload = final_state.get("response", {}) if final_state else {}
+        execution_result = final_state.get("execution_result", {}) if final_state else {}
+        structured_query = final_state.get("structured_query", {}) if final_state else {}
+        plan = final_state.get("plan", {}) if final_state else {}
 
         await _safe_send(websocket, {
             "type": "complete",
@@ -197,8 +212,14 @@ async def _run_agent(
             "timestamp": _iso_now(),
             "data": {
                 "status": "success",
-                "result": _json_safe(response_result),
-                "execution_results": _json_safe(execution_results),
+                # 기존 대시보드 호환: 최상위 `result`에 ResponsePayload 전달
+                "result": _json_safe(response_payload),
+                # 레이어별 산출물도 함께 전달 (Layer Inspector가 사용)
+                "structured_query": _json_safe(structured_query),
+                "plan": _json_safe(plan),
+                "execution_result": _json_safe(execution_result),
+                # 구버전 호환성 (대시보드가 execution_results 복수형 참조하는 경우)
+                "execution_results": _json_safe(execution_result),
             },
         })
         logger.info("ws_stream agent run complete", session_id=session_id)

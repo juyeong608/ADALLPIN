@@ -1,145 +1,77 @@
-"""Health Check Routes
+"""Health Check Routes (v2)
 
-Reference: docs/specs/API_SPEC.md#health
+최소 health 엔드포인트. v1 의존성 없음.
 """
 
-import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter
 
-from api.schemas.response import HealthDetailResponse, HealthResponse
-from api.websocket import get_connection_manager
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.dream_agent.system_graph import get_checkpointer
 
 router = APIRouter(prefix="/health", tags=["Health"])
 logger = get_logger(__name__)
 
 
-async def _check_database() -> dict[str, Any]:
-    """데이터베이스 연결 체크"""
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@router.get("/")
+async def health() -> dict[str, Any]:
+    """기본 health check (서버 응답 확인용)"""
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "version": "2.0.0-alpha",
+        "timestamp": _iso_now(),
+    }
+
+
+@router.get("/detail")
+async def health_detail() -> dict[str, Any]:
+    """상세 health — 4-Layer 그래프 컴파일 가능 여부 확인"""
+    checks: dict[str, Any] = {}
+
+    # Graph compile check
     try:
-        checkpointer = await get_checkpointer()
-        if checkpointer:
-            return {
-                "status": "ok",
-                "message": "Database connection available",
-            }
-        return {
-            "status": "ok",
-            "message": "Using memory checkpointer",
-        }
+        from app.dream_agent.system_graph.builder import build_graph
+        build_graph()  # compile 성공하면 OK
+        checks["graph"] = {"status": "ok", "message": "4-layer graph compiled"}
     except Exception as e:
-        return {
-            "status": "error",
-            "message": f"Database error: {str(e)}",
-        }
+        checks["graph"] = {"status": "error", "message": str(e)}
 
-
-async def _check_llm() -> dict[str, Any]:
-    """LLM API 연결 체크"""
+    # LLM client check
     try:
         from app.dream_agent.llm_manager import get_llm_client
 
         client = get_llm_client("cognitive")
-        # 간단한 테스트 (실제 호출 X)
         if client:
-            return {
-                "status": "ok",
-                "message": "LLM client configured",
-            }
-        return {
-            "status": "warning",
-            "message": "LLM client not configured",
-        }
+            checks["llm"] = {"status": "ok", "message": "LLM client available"}
+        else:
+            checks["llm"] = {"status": "error", "message": "LLM client not initialized"}
     except Exception as e:
-        return {
-            "status": "error",
-            "message": f"LLM error: {str(e)}",
-        }
+        checks["llm"] = {"status": "error", "message": str(e)}
 
-
-def _check_websocket() -> dict[str, Any]:
-    """WebSocket 상태 체크"""
+    # AgentPool check
     try:
-        manager = get_connection_manager()
-        return {
+        from app.dream_agent.execution.agent_pool import get_agent_pool
+
+        pool = get_agent_pool()
+        checks["agent_pool"] = {
             "status": "ok",
-            "message": f"Active connections: {manager.get_connection_count()}",
-            "connections": manager.get_connection_count(),
+            "teams": len(pool.list_teams()),
+            "agents": len(pool.list_agents()),
         }
     except Exception as e:
-        return {
-            "status": "error",
-            "message": f"WebSocket error: {str(e)}",
-        }
+        checks["agent_pool"] = {"status": "error", "message": str(e)}
 
-
-@router.get("", response_model=HealthResponse)
-async def health_check() -> HealthResponse:
-    """기본 헬스체크"""
-    return HealthResponse(
-        status="ok",
-        version=settings.APP_VERSION,
-        timestamp=datetime.utcnow(),
-    )
-
-
-@router.get("/ready", response_model=HealthDetailResponse)
-async def readiness_check() -> HealthDetailResponse:
-    """Readiness 체크 (의존성 확인)"""
-    # 병렬로 체크 실행
-    db_check, llm_check = await asyncio.gather(
-        _check_database(),
-        _check_llm(),
-    )
-
-    checks = {
-        "database": db_check,
-        "llm": llm_check,
-        "websocket": _check_websocket(),
-    }
-
-    # 전체 상태 결정
-    statuses = [c["status"] for c in checks.values()]
-    if all(s == "ok" for s in statuses):
-        overall_status = "ok"
-    elif any(s == "error" for s in statuses):
-        overall_status = "degraded"
-    else:
-        overall_status = "warning"
-
-    return HealthDetailResponse(
-        status=overall_status,
-        version=settings.APP_VERSION,
-        timestamp=datetime.utcnow(),
-        checks=checks,
-    )
-
-
-@router.get("/live", response_model=HealthResponse)
-async def liveness_check() -> HealthResponse:
-    """Liveness 체크 (프로세스 생존 확인)"""
-    return HealthResponse(
-        status="ok",
-        version=settings.APP_VERSION,
-        timestamp=datetime.utcnow(),
-    )
-
-
-@router.get("/metrics")
-async def get_metrics() -> dict[str, Any]:
-    """간단한 메트릭 반환"""
-    from app.dream_agent.workflow_managers.learning_manager import get_trace_logger
-
-    trace_logger = get_trace_logger()
+    overall = "ok" if all(c.get("status") == "ok" for c in checks.values()) else "error"
 
     return {
-        "timestamp": datetime.utcnow().isoformat(),
-        "version": settings.APP_VERSION,
-        "websocket_connections": get_connection_manager().get_connection_count(),
-        "layer_stats": trace_logger.get_layer_stats(),
+        "status": overall,
+        "timestamp": _iso_now(),
+        "checks": checks,
     }
