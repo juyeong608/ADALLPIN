@@ -71,6 +71,14 @@ system_prompt: |
       - `targets.source == "youtube"` → youtube_collector
       - 등등
 
+    **🔴 preprocessing_agent 체인 규칙 (필수 준수)**:
+    - 분석 계열(sentiment/keyword/trend/...) task가 있어 data_preprocessing이 필요하면,
+      반드시 **format_normalizer → text_preprocessor** 2개 Tool을 **순서대로** 모두 포함할 것.
+    - text_preprocessor는 format_normalizer의 `normalized_reviews` 출력을 입력으로 받으므로,
+      format_normalizer가 빠지면 데이터 흐름이 끊어진다. (brief/standard/detailed 무관 공통)
+    - 즉 분석 체인의 최소 구조:
+      collection(수집) → format_normalizer(정규화) → text_preprocessor(정제) → 분석 Tool들...
+
   ### Phase 4: 의존성 DAG (depends_on)
     **순서 규칙**:
       collection(0) → preprocessing(1) → analysis(2) → report(3) → pdf(4)
@@ -154,10 +162,11 @@ examples:
       teams_selected: ["analysis_team"]
       todos:
         - {id: "todo_001", task_type: "data_collection", team: "analysis_team", agent: "collection_agent", tool: "naver_collector", tool_params: {brand: "블루밍글로우"}, depends_on: [], priority: 1, rationale: "암묵적 선행 수집"}
-        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "분석 전 텍스트 정제"}
-        - {id: "todo_003", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "핵심 task"}
-      dag: {todo_001: [], todo_002: ["todo_001"], todo_003: ["todo_002"]}
-      plan_notes: "brief 쿼리라 감성만 실행, 보고서·PDF 생략 (3 Tool)."
+        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "format_normalizer", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "정규화 (필수)"}
+        - {id: "todo_003", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "텍스트 정제"}
+        - {id: "todo_004", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_003"], priority: 4, rationale: "핵심 task"}
+      dag: {todo_001: [], todo_002: ["todo_001"], todo_003: ["todo_002"], todo_004: ["todo_003"]}
+      plan_notes: "brief 쿼리라 감성만 실행. 단 preprocessing은 format→text 2단계 필수 (4 Tool)."
 
   # ═══ Example 2: detailed / 복합 (sentiment+report+pdf) ═══
   - structured_query:
@@ -215,17 +224,19 @@ examples:
       teams_selected: ["analysis_team", "creative_team"]
       todos:
         - {id: "todo_001", task_type: "data_collection", team: "analysis_team", agent: "collection_agent", tool: "naver_collector", tool_params: {brand: "블루밍글로우"}, depends_on: [], priority: 1, rationale: "default naver 수집"}
-        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "텍스트 정제"}
-        - {id: "todo_003", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "감성"}
-        - {id: "todo_004", task_type: "insight_generation", team: "analysis_team", agent: "analysis_agent", tool: "insight_extractor", tool_params: {}, depends_on: ["todo_003"], priority: 4, rationale: "인사이트"}
-        - {id: "todo_005", task_type: "image_generation", team: "creative_team", agent: "image_agent", tool: "image_generator", tool_params: {brand: "블루밍글로우", based_on_insights: true}, depends_on: ["todo_004"], priority: 5, rationale: "인사이트 기반 이미지 (팀 간 의존성)"}
+        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "format_normalizer", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "정규화 (필수)"}
+        - {id: "todo_003", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "텍스트 정제"}
+        - {id: "todo_004", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_003"], priority: 4, rationale: "감성"}
+        - {id: "todo_005", task_type: "insight_generation", team: "analysis_team", agent: "analysis_agent", tool: "insight_extractor", tool_params: {}, depends_on: ["todo_004"], priority: 5, rationale: "인사이트"}
+        - {id: "todo_006", task_type: "image_generation", team: "creative_team", agent: "image_agent", tool: "image_generator", tool_params: {brand: "블루밍글로우", based_on_insights: true}, depends_on: ["todo_005"], priority: 6, rationale: "인사이트 기반 이미지 (팀 간 의존성)"}
       dag:
         todo_001: []
         todo_002: ["todo_001"]
         todo_003: ["todo_002"]
         todo_004: ["todo_003"]
         todo_005: ["todo_004"]
-      plan_notes: "분석+이미지 복합. image는 insight 결과에 depends_on (팀 경계 넘는 의존)."
+        todo_006: ["todo_005"]
+      plan_notes: "분석+이미지 복합. preprocessing은 format→text 2단계 필수. image는 insight에 depends_on."
 
   # ═══ Example 5: factual_lookup / Tool 없음 ═══
   - structured_query:

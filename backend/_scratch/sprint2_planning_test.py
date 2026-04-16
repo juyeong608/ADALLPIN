@@ -145,15 +145,17 @@ def check_plan(sq: StructuredQuery, plan_dict: dict | None, issues: list[str]) -
         reasons.append(f"cycle: {cyc}")
 
     # H9: depth별 체인 길이
+    # Sprint 6: format_normalizer + text_preprocessor 2단계가 preprocessing 필수 →
+    # brief 분석 체인 최소 길이가 4 (collect + format + text + analyzer).
     depth = sq.goal.depth.value if hasattr(sq.goal.depth, "value") else sq.goal.depth
     n_todos = len(todos)
     if task_ids_in_sq:  # 빈 tasks는 스킵
         if depth == "brief":
-            checks["H9_depth_len"] = (n_todos <= 3) if task_requires_data(task_ids_in_sq) else (n_todos <= 2)
+            checks["H9_depth_len"] = (n_todos <= 4) if task_requires_data(task_ids_in_sq) else (n_todos <= 2)
             if not checks["H9_depth_len"]:
                 reasons.append(f"brief but {n_todos} todos")
         elif depth == "detailed":
-            checks["H9_depth_len"] = (n_todos >= 5) if task_requires_data(task_ids_in_sq) else (n_todos >= 1)
+            checks["H9_depth_len"] = (n_todos >= 6) if task_requires_data(task_ids_in_sq) else (n_todos >= 1)
             if not checks["H9_depth_len"]:
                 reasons.append(f"detailed but only {n_todos} todos")
         # standard는 측정 대상 아님
