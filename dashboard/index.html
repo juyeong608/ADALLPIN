@@ -209,13 +209,14 @@
       const response = r.response || r;  // response_result.response 또는 flat
       const exec = executionResults || {};
 
-      // Tool 실행 결과에서 특정 키 찾기 (execution_results는 {todo_id: {data: {...}}} 구조)
+      // v2: exec 는 ExecutionResult {plan_id, todos: {todo_id: TodoResult}, phase_timings, ...}
+      // v1 호환: exec가 바로 {todo_id: {data: ...}} 일 수도 있으므로 둘 다 지원
+      const todosDict = exec.todos || exec;
       const findInExec = (key) => {
-        for (const todoId in exec) {
-          const entry = exec[todoId] || {};
+        for (const todoId in todosDict) {
+          const entry = todosDict[todoId] || {};
           const data = entry.data || entry.result || entry;
           if (data && typeof data === "object" && data[key] !== undefined) return data[key];
-          // 한 단계 더 깊이
           if (data && data.data && data.data[key] !== undefined) return data.data[key];
         }
         return null;
@@ -377,51 +378,80 @@
       let hint = "";
 
       if (layer === "cognitive") {
-        const cog = out.cognitive_result || out;
-        const intent = cog.intent || {};
-        const entities = cog.entities || [];
-        const ambig = cog.ambiguity || {};
-        kv.push(["domain", intent.domain || "-"]);
-        if (intent.category) kv.push(["category", intent.category]);
-        if (intent.subcategory) kv.push(["subcategory", intent.subcategory]);
-        if (cog.confidence != null) kv.push(["confidence", String(cog.confidence)]);
-        if (entities.length) kv.push(["entities", entities.map(e => `${e.type}=${e.value}`).join(", ")]);
-        if (ambig.rules && ambig.rules.length) kv.push(["ambiguity", ambig.rules.join(", ")]);
-        hint = `${intent.domain || "?"} (conf ${cog.confidence ?? "?"})`;
+        // v2: output = { structured_query: {targets, goal, tasks, meta} }
+        const sq = out.structured_query || {};
+        const targets = sq.targets || {};
+        const goal = sq.goal || {};
+        const tasks = sq.tasks || [];
+        const meta = sq.meta || {};
+        const ambig = meta.ambiguity || {};
+
+        if (targets.brand) kv.push(["brand", targets.brand]);
+        if (targets.product) kv.push(["product", targets.product]);
+        if (targets.source && targets.source !== "unknown") kv.push(["source", targets.source]);
+        if (goal.type) kv.push(["goal_type", goal.type]);
+        if (goal.depth) kv.push(["depth", goal.depth]);
+        if (goal.output_format) kv.push(["output_format", goal.output_format]);
+        if (tasks.length) kv.push(["tasks", tasks.map(t => t.id).join(", ")]);
+        if (meta.confidence != null) kv.push(["confidence", String(meta.confidence)]);
+        if (meta.missing && meta.missing.length) kv.push(["missing", meta.missing.join(", ")]);
+        if (ambig.is_ambiguous) kv.push(["ambiguity", ambig.severity || "true"]);
+        if (ambig.reasons && ambig.reasons.length) kv.push(["ambig_reasons", ambig.reasons.join(", ")]);
+
+        const domainHint = goal.type || meta.original_domain || "?";
+        const confHint = meta.confidence != null ? Number(meta.confidence).toFixed(2) : "?";
+        hint = `${domainHint} (conf ${confHint})`;
       } else if (layer === "planning") {
+        // v2: output = { plan: {teams_selected, todos, dag, plan_notes} }
         const plan = out.plan || {};
         const todos = plan.todos || [];
-        const strategy = plan.strategy_hint || plan.strategy || "-";
-        kv.push(["strategy", strategy]);
+        const teams = plan.teams_selected || [];
+
+        if (teams.length) kv.push(["teams", teams.join(", ")]);
         kv.push(["todo_count", String(todos.length)]);
         if (todos.length) {
           kv.push(["tools", todos.map(t => t.tool || "?").join(" → ")]);
         }
-        hint = `${todos.length} todos, ${strategy}`;
+        if (plan.plan_notes) {
+          kv.push(["notes", plan.plan_notes.slice(0, 80) + (plan.plan_notes.length > 80 ? "..." : "")]);
+        }
+        hint = `${todos.length} todos${teams.length ? " · " + teams.map(t => t.replace("_team", "")).join("+") : ""}`;
       } else if (layer === "execution") {
-        const execResults = out.execution_results || {};
-        const entries = Object.entries(execResults);
-        const lastEntry = entries[entries.length - 1];
-        if (lastEntry) {
-          const [todoId, res] = lastEntry;
-          const tool = res?.tool || res?.todo?.tool || "?";
-          const status = res?.status || "?";
-          const duration = res?.duration_ms != null ? `${Math.round(res.duration_ms)}ms` : "-";
-          kv.push(["last_tool", tool]);
-          kv.push(["status", status]);
-          kv.push(["duration", duration]);
-          hint = `${tool} · ${status} · ${duration}`;
+        // v2: output = { execution_result: {plan_id, todos, phase_timings, total_duration_ms, overall_status} }
+        const execRes = out.execution_result || out.execution_results || {};
+        const todosDict = execRes.todos || {};
+        const phases = execRes.phase_timings || [];
+        const entries = Object.entries(todosDict);
+        const completed = entries.filter(([, r]) => r?.status === "completed").length;
+        const failed = entries.filter(([, r]) => r?.status === "failed").length;
+        const mock = entries.filter(([, r]) => r?.is_mock).length;
+        const totalMs = execRes.total_duration_ms;
+
+        if (entries.length) {
+          kv.push(["phases", String(phases.length)]);
+          kv.push(["todos", `${completed}/${entries.length} completed`]);
+          if (failed) kv.push(["failed", String(failed)]);
+          if (mock) kv.push(["mock", String(mock)]);
+          if (totalMs) kv.push(["total_duration", `${Math.round(totalMs)}ms`]);
+          kv.push(["status", execRes.overall_status || "?"]);
+          const lastEntry = entries[entries.length - 1];
+          if (lastEntry) kv.push(["last_tool", lastEntry[1]?.tool || "?"]);
+          hint = `${completed}/${entries.length} todos, ${phases.length} phases`;
         } else {
           hint = "no result";
         }
       } else if (layer === "response") {
-        const resp = out.response_result?.response || out.response || {};
+        // v2: output = { response: {format, text, summary, next_actions, attachments, meta} }
+        const resp = out.response || {};
         const fmt = resp.format || "-";
         const textLen = (resp.text || "").length;
+        const atts = (resp.attachments || []).length;
         kv.push(["format", fmt]);
         kv.push(["text_length", String(textLen)]);
+        if (atts) kv.push(["attachments", String(atts)]);
         if (resp.summary) kv.push(["summary", resp.summary.slice(0, 80) + (resp.summary.length > 80 ? "..." : "")]);
-        hint = `${fmt}, ${textLen}자`;
+        if (resp.next_actions && resp.next_actions.length) kv.push(["next_actions", String(resp.next_actions.length)]);
+        hint = `${fmt}, ${textLen}자${atts ? " · " + atts + " 첨부" : ""}`;
       }
 
       return { hint, kv };
