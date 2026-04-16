@@ -1,8 +1,8 @@
-"""System Graph v2 — 4-Layer LangGraph 조립
+"""System Graph — 4-Layer LangGraph 조립
 
 Cognitive → Planning → Execution → Response, Command hand-off 기반.
 
-Sprint 4: in-memory 실행 (checkpointer 없이). Sprint 5+에서 AsyncPostgresSaver 연결.
+POC: in-memory 실행 (checkpointer 없이). 향후 AsyncPostgresSaver 연결 예정.
 
 Reference: docs/.claude/4layer_system/system_architecture.md  System Graph
 """
@@ -19,26 +19,26 @@ from langgraph.types import Command
 from pydantic import ValidationError
 
 from app.core.logging import get_logger
-from app.dream_agent.execution.executor_v2 import ExecutorV2
+from app.dream_agent.execution.executor import Executor
 from app.dream_agent.llm_manager import get_llm_client
 from app.dream_agent.models import ExecutionContext
-from app.dream_agent.planning.planner_v2 import Plan, PlannerV2
-from app.dream_agent.response.responder_v2 import ResponderV2
+from app.dream_agent.planning.planner import Plan, Planner
+from app.dream_agent.response.responder import Responder
 from app.dream_agent.schemas.execution_result import ExecutionResult
 from app.dream_agent.schemas.response_payload import ResponsePayload
 from app.dream_agent.schemas.structured_query import StructuredQuery
-from app.dream_agent.states.agent_state_v2 import AgentStateV2
+from app.dream_agent.states.agent_state import AgentState
 
 logger = get_logger(__name__)
 
 COGNITIVE_PROMPT_PATH = (
     Path(__file__).parent.parent
-    / "llm_manager" / "prompts" / "structured_query.yaml"
+    / "llm_manager" / "prompts" / "cognitive.yaml"
 )
 
 
 # ────────────────────────────────────────────────────────
-# Cognitive node (LLM 호출 — structured_query.yaml 프롬프트)
+# Cognitive node (LLM 호출 — cognitive.yaml 프롬프트)
 # ────────────────────────────────────────────────────────
 
 _cog_prompt_cache: dict | None = None
@@ -52,13 +52,13 @@ def _load_cognitive_prompt() -> dict:
     return _cog_prompt_cache
 
 
-async def cognitive_node_v2(state: AgentStateV2) -> Command[Any]:
+async def cognitive_node(state: AgentState) -> Command[Any]:
     """자연어 → StructuredQuery 번역"""
     user_input = state.get("user_input", "")
     language = state.get("language", "ko")
     session_id = state.get("session_id", "")
 
-    logger.info("cognitive_v2 start", session_id=session_id, input=user_input[:60])
+    logger.info("cognitive start", session_id=session_id, input=user_input[:60])
 
     config = _load_cognitive_prompt()
     system_prompt = config.get("system_prompt", "")
@@ -85,11 +85,11 @@ async def cognitive_node_v2(state: AgentStateV2) -> Command[Any]:
         raw = await client.generate_json(prompt=user_prompt, system_prompt=system_prompt)
         sq = StructuredQuery.model_validate(raw)
     except (ValidationError, Exception) as e:
-        logger.error("cognitive_v2 failed", error=str(e))
+        logger.error("cognitive failed", error=str(e))
         return Command(update={"error": f"Cognitive failed: {e}"}, goto=END)
 
     logger.info(
-        "cognitive_v2 done",
+        "cognitive done",
         brand=sq.targets.brand,
         depth=sq.goal.depth.value,
         tasks=[t.id.value for t in sq.tasks],
@@ -104,7 +104,7 @@ async def cognitive_node_v2(state: AgentStateV2) -> Command[Any]:
 # Planning node
 # ────────────────────────────────────────────────────────
 
-async def planning_node_v2(state: AgentStateV2) -> Command[Any]:
+async def planning_node(state: AgentState) -> Command[Any]:
     sq_dict = state.get("structured_query")
     if not sq_dict:
         return Command(update={"error": "no structured_query"}, goto=END)
@@ -113,20 +113,20 @@ async def planning_node_v2(state: AgentStateV2) -> Command[Any]:
 
     # tasks가 비어있으면 (ambiguous/factual) → planning skip → 바로 response
     if not sq.tasks:
-        logger.info("planning_v2 skipped (empty tasks)", reason="ambiguity or factual_lookup")
+        logger.info("planning skipped (empty tasks)", reason="ambiguity or factual_lookup")
         return Command(
             update={"plan": {"todos": [], "dag": {}, "teams_selected": [],
                              "plan_notes": "tasks 비어있음 — Planning skip"}},
             goto="response",
         )
 
-    planner = PlannerV2()
+    planner = Planner()
     plan, issues = await planner.plan(sq)
     if plan is None:
         return Command(update={"error": f"Planning failed: {issues}"}, goto=END)
 
     logger.info(
-        "planning_v2 done",
+        "planning done",
         teams=plan.teams_selected,
         todos=len(plan.todos),
         issues=len(issues),
@@ -141,13 +141,13 @@ async def planning_node_v2(state: AgentStateV2) -> Command[Any]:
 # Execution node
 # ────────────────────────────────────────────────────────
 
-async def execution_node_v2(state: AgentStateV2) -> Command[Any]:
+async def execution_node(state: AgentState) -> Command[Any]:
     plan_dict = state.get("plan") or {}
     session_id = state.get("session_id", "e2e")
 
     # 빈 plan (ambiguity / factual_lookup) → 스킵
     if not plan_dict.get("todos"):
-        logger.info("execution_v2 skipped (empty plan)")
+        logger.info("execution skipped (empty plan)")
         return Command(
             update={
                 "execution_result": ExecutionResult(
@@ -159,12 +159,12 @@ async def execution_node_v2(state: AgentStateV2) -> Command[Any]:
         )
 
     plan = Plan.model_validate(plan_dict)
-    executor = ExecutorV2()
+    executor = Executor()
     context = ExecutionContext(session_id=session_id, plan_id=session_id)
     result = await executor.execute(plan, context)
 
     logger.info(
-        "execution_v2 done",
+        "execution done",
         phases=len(result.phase_timings),
         todos=len(result.todos),
         status=result.overall_status.value,
@@ -179,7 +179,7 @@ async def execution_node_v2(state: AgentStateV2) -> Command[Any]:
 # Response node
 # ────────────────────────────────────────────────────────
 
-async def response_node_v2(state: AgentStateV2) -> Command[Any]:
+async def response_node(state: AgentState) -> Command[Any]:
     sq_dict = state.get("structured_query") or {}
     exec_dict = state.get("execution_result") or {}
 
@@ -189,11 +189,11 @@ async def response_node_v2(state: AgentStateV2) -> Command[Any]:
     sq = StructuredQuery.model_validate(sq_dict)
     exec_result = ExecutionResult.model_validate(exec_dict) if exec_dict else ExecutionResult()
 
-    responder = ResponderV2()
+    responder = Responder()
     payload: ResponsePayload = await responder.respond(sq, exec_result)
 
     logger.info(
-        "response_v2 done",
+        "response done",
         format=payload.format.value if hasattr(payload.format, "value") else payload.format,
         attachments=len(payload.attachments),
     )
@@ -204,16 +204,16 @@ async def response_node_v2(state: AgentStateV2) -> Command[Any]:
 # Graph builder
 # ────────────────────────────────────────────────────────
 
-def build_graph_v2():
-    """4-Layer LangGraph 조립. Sprint 4는 in-memory (checkpointer 없음)."""
-    g = StateGraph(AgentStateV2)
-    g.add_node("cognitive", cognitive_node_v2)
-    g.add_node("planning", planning_node_v2)
-    g.add_node("execution", execution_node_v2)
-    g.add_node("response", response_node_v2)
+def build_graph():
+    """4-Layer LangGraph 조립. POC는 in-memory (checkpointer 없음)."""
+    g = StateGraph(AgentState)
+    g.add_node("cognitive", cognitive_node)
+    g.add_node("planning", planning_node)
+    g.add_node("execution", execution_node)
+    g.add_node("response", response_node)
 
     g.add_edge(START, "cognitive")
     # Cognitive ~ Response 간은 Command(goto=...) 로 라우팅되므로
-    # add_edge 불필요. compile 시 에러 방지 위해 명시 안 함.
+    # add_edge 불필요.
 
     return g.compile()

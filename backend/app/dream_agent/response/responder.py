@@ -1,4 +1,4 @@
-"""Responder v2 — ExecutionResult → ResponsePayload
+"""Responder — ExecutionResult → ResponsePayload
 
 Sprint 4: 4-Layer의 마지막 변환 — "기계 언어 → 사용자 언어" 역번역.
 
@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 
 PROMPT_PATH = (
     Path(__file__).parent.parent
-    / "llm_manager" / "prompts" / "response_v2.yaml"
+    / "llm_manager" / "prompts" / "response.yaml"
 )
 
 
@@ -33,7 +33,7 @@ def load_prompt_config() -> dict:
         return yaml.safe_load(f)
 
 
-class ResponderV2:
+class Responder:
     def __init__(self):
         self.client = get_llm_client("response")
         self._prompt_config = load_prompt_config()
@@ -112,7 +112,7 @@ class ResponderV2:
                 system_prompt=system_prompt,
             )
         except Exception as e:
-            logger.error("responder_v2 LLM call failed", error=str(e))
+            logger.error("responder LLM call failed", error=str(e))
             return ResponsePayload(
                 format="error",
                 text=f"응답 생성 중 오류가 발생했습니다: {e}",
@@ -122,7 +122,7 @@ class ResponderV2:
         try:
             payload = ResponsePayload.model_validate(result)
         except ValidationError as e:
-            logger.error("responder_v2 Pydantic parse failed", error=str(e))
+            logger.error("responder Pydantic parse failed", error=str(e))
             # LLM이 text만 뱉은 경우 등 fallback
             return ResponsePayload(
                 format="error",

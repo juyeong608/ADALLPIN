@@ -30,9 +30,9 @@ ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
 from app.dream_agent.execution.agent_pool import get_agent_pool  # noqa: E402
-from app.dream_agent.execution.executor_v2 import ExecutorV2, build_phases  # noqa: E402
+from app.dream_agent.execution.executor import Executor, build_phases  # noqa: E402
 from app.dream_agent.models import ExecutionContext  # noqa: E402
-from app.dream_agent.planning.planner_v2 import Plan  # noqa: E402
+from app.dream_agent.planning.planner import Plan  # noqa: E402
 from app.dream_agent.schemas.execution_result import TodoStatus  # noqa: E402
 
 SPRINT2_JSON = ROOT / "docs" / ".claude" / "4layer_system" / "sprint2_result_260416.json"
@@ -168,7 +168,7 @@ def check_execution(plan: Plan, exec_result) -> dict:
 
 # ─── 실행 ───
 
-async def run_one(case: dict, executor: ExecutorV2) -> dict:
+async def run_one(case: dict, executor: Executor) -> dict:
     t0 = perf_counter()
     context = ExecutionContext(session_id=f"sprint3_{case['id']}", plan_id=case["id"])
     try:
@@ -256,7 +256,7 @@ async def main():
     cases = load_sprint2_plans()
     print(f"Sprint 3 — Execution 검증: {len(cases)}개 케이스\n")
 
-    executor = ExecutorV2()
+    executor = Executor()
     SEM = asyncio.Semaphore(3)
 
     async def guarded(case):

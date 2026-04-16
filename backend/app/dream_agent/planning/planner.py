@@ -1,4 +1,4 @@
-"""Planning v2 — StructuredQuery → Plan (Todo[] + DAG)
+"""Planner — StructuredQuery → Plan (Todo[] + DAG)
 
 LLM 기반 Planning (Sprint 2).
 - Team/Agent/Tool 3-level 카탈로그 참조
@@ -31,7 +31,7 @@ PROMPT_PATH = (
     Path(__file__).parent.parent
     / "llm_manager"
     / "prompts"
-    / "planning_v2.yaml"
+    / "planning.yaml"
 )
 
 
@@ -144,7 +144,7 @@ def validate_dag(plan: Plan) -> list[str]:
 # Main planner
 # ───────────────────────────────────────────────────────
 
-class PlannerV2:
+class Planner:
     """LLM 기반 Planning — StructuredQuery → Plan"""
 
     def __init__(self):
@@ -193,19 +193,19 @@ class PlannerV2:
                 system_prompt=system_prompt,
             )
         except Exception as e:
-            logger.error("planner_v2 LLM call failed", error=str(e))
+            logger.error("planner LLM call failed", error=str(e))
             return None, [f"LLM call failed: {e}"]
 
         # Pydantic 파싱
         try:
             plan = Plan.model_validate(result)
         except ValidationError as e:
-            logger.error("planner_v2 Pydantic parse failed", error=str(e))
+            logger.error("planner Pydantic parse failed", error=str(e))
             return None, [f"Pydantic parse error: {e}"]
 
         # DAG 검증
         issues = validate_dag(plan)
         if issues:
-            logger.warning("planner_v2 DAG issues", issues=issues)
+            logger.warning("planner DAG issues", issues=issues)
 
         return plan, issues

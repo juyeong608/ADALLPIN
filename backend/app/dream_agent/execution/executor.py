@@ -1,4 +1,4 @@
-"""Executor v2 — DAG 기반 Todo 병렬 실행 엔진
+"""Executor — DAG 기반 Todo 병렬 실행 엔진
 
 입력: Plan (Todo[] + DAG)
 출력: ExecutionResult (todo_id → TodoResult)
@@ -25,7 +25,7 @@ from app.core.logging import get_logger
 from app.dream_agent.execution.agent_pool import get_agent_pool
 from app.dream_agent.execution.mock_tools import mock_result
 from app.dream_agent.models import ExecutionContext
-from app.dream_agent.planning.planner_v2 import Plan, PlannedTodo
+from app.dream_agent.planning.planner import Plan, PlannedTodo
 from app.dream_agent.schemas.execution_result import (
     ExecutionResult,
     TodoResult,
@@ -187,7 +187,7 @@ def _inject_prev_outputs(
 # 메인 Executor
 # ────────────────────────────────────────────────────────
 
-class ExecutorV2:
+class Executor:
     """DAG 기반 Plan 실행"""
 
     async def execute(

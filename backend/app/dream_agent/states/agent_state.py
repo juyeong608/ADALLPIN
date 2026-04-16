@@ -1,8 +1,8 @@
-"""AgentState v2 — 14-노드 토폴로지 전역 상태
+"""AgentState — 14-노드 토폴로지 전역 상태
 
-v2 아키텍처의 핵심 계약. 각 레이어는 자기 필드만 쓰고 다음 레이어로 hand-off.
+Dream Agent의 LangGraph 전역 상태. 각 레이어는 자기 필드만 쓰고 다음 레이어로 hand-off.
 
-Reference: docs/.claude/4layer_system/system_architecture.md  AgentState 재정의
+Reference: docs/.claude/4layer_system/system_architecture.md  AgentState
 """
 
 from __future__ import annotations
@@ -12,10 +12,10 @@ from typing import Any, Optional
 from typing_extensions import TypedDict
 
 
-class AgentStateV2(TypedDict, total=False):
-    """v2 전역 상태 (TypedDict)
+class AgentState(TypedDict, total=False):
+    """LangGraph 전역 상태 (TypedDict)
 
-    모든 필드가 optional (total=False) — LangGraph reducer가 부분 업데이트 가능.
+    모든 필드가 optional (total=False) — reducer가 부분 업데이트 가능.
     """
     # ─── 입력 ───
     user_input: str

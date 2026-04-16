@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from app.dream_agent.system_graph.builder_v2 import build_graph_v2  # noqa: E402
+from app.dream_agent.system_graph.builder import build_graph  # noqa: E402
 
 OUT_DIR = ROOT / "docs" / ".claude" / "4layer_system"
 OUT_JSON = OUT_DIR / "sprint4_result_260416.json"
@@ -217,7 +217,7 @@ def aggregate(results: list[dict]) -> dict:
 
 async def main():
     print(f"Sprint 4 — E2E 검증: {len(E2E_CASES)}개 쿼리\n")
-    graph = build_graph_v2()
+    graph = build_graph()
 
     # E2E는 순차 실행 (병렬 여러 LLM 호출은 rate limit 위험)
     t_start = perf_counter()

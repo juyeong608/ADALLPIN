@@ -38,7 +38,7 @@ from app.dream_agent.schemas.structured_query import (  # noqa: E402
 )
 
 PROMPT_PATH = (
-    ROOT / "backend" / "app" / "dream_agent" / "llm_manager" / "prompts" / "structured_query.yaml"
+    ROOT / "backend" / "app" / "dream_agent" / "llm_manager" / "prompts" / "cognitive.yaml"
 )
 
 VALID_TASK_TYPES = {t.value for t in TaskType}

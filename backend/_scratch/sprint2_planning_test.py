@@ -30,7 +30,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from app.dream_agent.planning.planner_v2 import PlannerV2, detect_cycle  # noqa: E402
+from app.dream_agent.planning.planner import Planner, detect_cycle  # noqa: E402
 from app.dream_agent.schemas.structured_query import StructuredQuery  # noqa: E402
 
 
@@ -199,7 +199,7 @@ def load_sprint1_queries() -> list[dict]:
     return out
 
 
-async def run_one(case: dict, planner: PlannerV2) -> dict:
+async def run_one(case: dict, planner: Planner) -> dict:
     t0 = perf_counter()
     plan, issues = await planner.plan(case["sq"])
     elapsed_ms = (perf_counter() - t0) * 1000
@@ -248,7 +248,7 @@ async def main():
     cases = load_sprint1_queries()
     print(f"Sprint 2 — Planning 검증: {len(cases)}개 케이스 (Sprint 1 재활용)\n")
 
-    planner = PlannerV2()
+    planner = Planner()
     SEM = asyncio.Semaphore(3)
 
     async def guarded(case):
