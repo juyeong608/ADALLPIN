@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Dream Agent — POC Dashboard</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+      margin: 0; padding: 24px;
+      background: #0f1115; color: #e6e6e6;
+      max-width: 1100px; margin: 0 auto;
+    }
+    h1 { font-size: 18px; margin: 0 0 16px; color: #7dd3fc; }
+    h2 { font-size: 14px; margin: 16px 0 8px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
+    .row { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+    textarea {
+      flex: 1; min-height: 64px; padding: 10px 12px;
+      background: #1a1d24; color: #e6e6e6; border: 1px solid #2a2e38; border-radius: 6px;
+      font-family: inherit; font-size: 14px; resize: vertical;
+    }
+    button {
+      padding: 10px 20px; background: #2563eb; color: white;
+      border: 0; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #4b5563; cursor: not-allowed; }
+    .status {
+      display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px;
+      background: #374151; margin-left: 8px;
+    }
+    .status.connected { background: #065f46; }
+    .status.running { background: #92400e; }
+    .status.complete { background: #1e40af; }
+    .status.error { background: #991b1b; }
+
+    .panel {
+      background: #1a1d24; border: 1px solid #2a2e38; border-radius: 8px;
+      padding: 14px 16px; margin-bottom: 12px;
+    }
+    .log-line {
+      font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px;
+      padding: 4px 0; border-bottom: 1px solid #1f242c; line-height: 1.5;
+    }
+    .log-line:last-child { border-bottom: 0; }
+    .log-line.layer { color: #7dd3fc; }
+    .log-line.todo { color: #fbbf24; }
+    .log-line.error { color: #f87171; }
+    .log-line.info { color: #94a3b8; }
+    .log-line .ts { color: #4b5563; margin-right: 8px; }
+
+    .insight {
+      padding: 8px 12px; margin: 6px 0; background: #1f242c; border-left: 3px solid;
+      border-radius: 4px;
+    }
+    .insight.high { border-color: #ef4444; }
+    .insight.medium { border-color: #f59e0b; }
+    .insight.low { border-color: #6b7280; }
+    .insight .t { font-weight: 600; margin-bottom: 2px; }
+    .insight .d { font-size: 13px; color: #cbd5e1; }
+    .insight .e { font-size: 11px; color: #6b7280; margin-top: 4px; }
+
+    .kw-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .kw { padding: 3px 10px; background: #1f242c; border-radius: 12px; font-size: 12px; }
+    .kw .c { color: #7dd3fc; margin-left: 4px; }
+
+    .sentiment-bars { display: flex; gap: 2px; height: 24px; border-radius: 4px; overflow: hidden; }
+    .sentiment-bars .bar { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
+    .bar.pos { background: #16a34a; }
+    .bar.neu { background: #6b7280; }
+    .bar.neg { background: #dc2626; }
+
+    .summary { font-size: 16px; color: #fbbf24; padding: 10px 0; line-height: 1.6; }
+    .report { white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: #d1d5db; }
+    pre { background: #0f1115; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 11px; color: #9ca3af; }
+    details > summary { cursor: pointer; color: #94a3b8; font-size: 12px; padding: 4px 0; }
+
+    .layer-card {
+      border: 1px solid #2a2e38; border-radius: 6px; margin-bottom: 8px;
+      background: #1a1d24;
+    }
+    .layer-card > summary {
+      padding: 10px 14px; font-size: 13px; color: #e6e6e6;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .layer-card > summary .icon { font-size: 16px; }
+    .layer-card > summary .name { font-weight: 600; color: #7dd3fc; }
+    .layer-card > summary .hint { color: #94a3b8; font-size: 11px; margin-left: auto; }
+    .layer-card[data-status="success"] { border-color: #065f46; }
+    .layer-card[data-status="running"] { border-color: #92400e; }
+    .layer-card .body { padding: 0 14px 12px; }
+    .layer-card .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px;
+                      font-size: 12px; margin: 8px 0; }
+    .layer-card .kv .k { color: #94a3b8; }
+    .layer-card .kv .v { color: #e6e6e6; }
+  </style>
+</head>
+<body>
+  <h1>🌙 Dream Agent — POC Dashboard <span id="ws-status" class="status">disconnected</span></h1>
+
+  <div class="row">
+    <textarea id="input">블루밍글로우 네이버 리뷰 감성 분석하고 보고서 만들어줘</textarea>
+    <button id="run-btn" onclick="run()">실행</button>
+  </div>
+
+  <h2>📋 진행 로그</h2>
+  <div id="log" class="panel"></div>
+
+  <h2>🔍 레이어 인스펙터</h2>
+  <div id="layer-inspector">
+    <div class="panel" style="color:#6b7280">실행하면 레이어별 입출력이 표시됩니다.</div>
+  </div>
+
+  <h2>📊 결과</h2>
+  <div id="result-area">
+    <div class="panel" style="color:#6b7280">실행을 시작하면 결과가 여기에 표시됩니다.</div>
+  </div>
+
+  <script>
+    const userId = "demo";
+    const wsUrl = `ws://${location.host}/ws/stream?user_id=${userId}`;
+    let sessionId = null;  // 서버가 매 실행마다 발급
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (cls, text) => {
+      const s = $("ws-status");
+      s.className = "status " + cls;
+      s.textContent = text;
+    };
+    const log = (cls, text) => {
+      const ts = new Date().toLocaleTimeString();
+      const line = document.createElement("div");
+      line.className = "log-line " + cls;
+      line.innerHTML = `<span class="ts">${ts}</span>${text}`;
+      $("log").appendChild(line);
+      $("log").scrollTop = $("log").scrollHeight;
+    };
+
+    let ws;
+    function connect() {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => { setStatus("connected", "connected · " + userId); log("info", "WebSocket 연결됨"); };
+      ws.onclose = () => { setStatus("error", "disconnected"); log("error", "연결 끊김"); };
+      ws.onerror = () => log("error", "WebSocket 에러");
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        handleMessage(msg);
+      };
+    }
+
+    function run() {
+      $("run-btn").disabled = true;
+      $("log").innerHTML = "";
+      $("layer-inspector").innerHTML = "";
+      $("result-area").innerHTML = '<div class="panel" style="color:#6b7280">실행 중...</div>';
+      setStatus("running", "running");
+      const text = $("input").value.trim();
+      const payload = JSON.stringify({type: "start", message: text, language: "ko"});
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        log("error", "WebSocket 미연결 - 새로 연결 시도");
+        connect();
+        setTimeout(() => ws.send(payload), 500);
+      } else {
+        ws.send(payload);
+      }
+    }
+
+    function handleMessage(msg) {
+      const d = msg.data || {};
+      switch (msg.type) {
+        case "connected":
+          sessionId = msg.session_id;
+          log("info", `세션: ${sessionId}`);
+          break;
+        case "layer_start":
+          log("layer", `▸ Layer 시작: ${d.layer || msg.layer}`);
+          addLayerCard(d.layer || msg.layer, "running");
+          break;
+        case "layer_complete":
+          log("layer", `✓ Layer 완료: ${d.layer || msg.layer}`);
+          updateLayerCard(d.layer || msg.layer, "success", d.output || {});
+          break;
+        case "todo_started":
+        case "todo_update":
+          log("todo", `• Todo: ${JSON.stringify(d)}`);
+          break;
+        case "execution_progress":
+          log("todo", `• 진행: ${JSON.stringify(msg)}`);
+          break;
+        case "complete":
+          setStatus("complete", "complete");
+          log("info", "✅ 완료");
+          renderResult(d.result, d.execution_results);
+          $("run-btn").disabled = false;
+          break;
+        case "error":
+          setStatus("error", "error");
+          log("error", "❌ " + (d.message || d.code || JSON.stringify(msg)));
+          $("run-btn").disabled = false;
+          break;
+        case "pong":
+          break;
+        default:
+          log("info", `[${msg.type}] ${JSON.stringify(msg).slice(0, 200)}`);
+      }
+    }
+
+    function renderResult(result, executionResults) {
+      const r = result || {};
+      const response = r.response || r;  // response_result.response 또는 flat
+      const exec = executionResults || {};
+
+      // v2: exec 는 ExecutionResult {plan_id, todos: {todo_id: TodoResult}, phase_timings, ...}
+      // v1 호환: exec가 바로 {todo_id: {data: ...}} 일 수도 있으므로 둘 다 지원
+      const todosDict = exec.todos || exec;
+      const findInExec = (key) => {
+        for (const todoId in todosDict) {
+          const entry = todosDict[todoId] || {};
+          const data = entry.data || entry.result || entry;
+          if (data && typeof data === "object" && data[key] !== undefined) return data[key];
+          if (data && data.data && data.data[key] !== undefined) return data.data[key];
+        }
+        return null;
+      };
+
+      const sentiment = findInExec("sentiment_distribution");
+      const keywords = findInExec("top_keywords");
+      const insights = findInExec("insights");
+      const report = response.text || findInExec("report_text");
+      const summary = response.summary || findInExec("summary");
+      const nextActions = response.next_actions;
+
+      const html = [];
+
+      if (summary) {
+        html.push(`<div class="panel"><h2>📌 한 줄 요약</h2><div class="summary">${escape(summary)}</div></div>`);
+      }
+
+      if (sentiment) {
+        const p = Number(sentiment.positive) || 0;
+        const nu = Number(sentiment.neutral) || 0;
+        const ng = Number(sentiment.negative) || 0;
+        html.push(`<div class="panel"><h2>💬 감성 분포 (${sentiment.total_count || ""}건)</h2>
+          <div class="sentiment-bars">
+            <div class="bar pos" style="flex:${p}">긍정 ${p}%</div>
+            <div class="bar neu" style="flex:${nu}">중립 ${nu}%</div>
+            <div class="bar neg" style="flex:${ng}">부정 ${ng}%</div>
+          </div></div>`);
+      }
+
+      if (insights && insights.length) {
+        const items = insights.map(i =>
+          `<div class="insight ${i.importance||'medium'}">
+             <div class="t">[${i.importance||'?'}] ${escape(i.title||'')}</div>
+             <div class="d">${escape(i.description||'')}</div>
+             ${i.evidence ? `<div class="e">근거: ${escape(i.evidence)}</div>` : ''}
+           </div>`).join("");
+        html.push(`<div class="panel"><h2>💡 인사이트</h2>${items}</div>`);
+      }
+
+      if (keywords && keywords.length) {
+        const items = keywords.map(k =>
+          `<span class="kw">${escape(k.keyword||k)}<span class="c">${k.count||""}</span></span>`).join("");
+        html.push(`<div class="panel"><h2>🔑 키워드</h2><div class="kw-list">${items}</div></div>`);
+      }
+
+      if (nextActions && nextActions.length) {
+        const items = nextActions.map(a => `<li>${escape(a)}</li>`).join("");
+        html.push(`<div class="panel"><h2>🎯 다음 액션</h2><ul>${items}</ul></div>`);
+      }
+
+      if (report) {
+        // 간단 마크다운: #, ##, **굵게** 처리
+        const rendered = escape(report)
+          .replace(/^### (.*$)/gm, '<h3>$1</h3>')
+          .replace(/^## (.*$)/gm, '<h2 style="color:#7dd3fc;font-size:15px;margin-top:12px">$1</h2>')
+          .replace(/^# (.*$)/gm, '<h1 style="color:#fbbf24;font-size:17px">$1</h1>')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        html.push(`<div class="panel"><h2>📄 보고서</h2><div class="report">${rendered}</div></div>`);
+      }
+
+      html.push(`<div class="panel"><details><summary>🛠 Raw (result + execution_results)</summary><pre>${escape(JSON.stringify({result: r, execution_results: exec}, null, 2))}</pre></details></div>`);
+      $("result-area").innerHTML = html.join("");
+    }
+
+    // ─── Layer Inspector ───
+    const LAYER_ICONS = { cognitive: "🧠", planning: "📋", execution: "⚡", response: "💬" };
+    const LAYER_NAMES = { cognitive: "Cognitive", planning: "Planning", execution: "Execution", response: "Response" };
+
+    function layerCardId(layer) {
+      // execution은 여러 번 실행되므로 index 붙여 누적
+      if (layer !== "execution") return `layer-${layer}`;
+      // execution 중복 처리
+      const count = document.querySelectorAll('[id^="layer-execution-"]').length;
+      return `layer-execution-${count + 1}`;
+    }
+
+    function addLayerCard(layer, status) {
+      const host = $("layer-inspector");
+      // 첫 추가 시 placeholder 제거
+      if (host.querySelector('.panel[style*="6b7280"]')) host.innerHTML = "";
+
+      let id;
+      if (layer === "execution") {
+        // running execution 카드가 있으면 재사용, 아니면 새로
+        const running = host.querySelector('.layer-card[data-layer="execution"][data-status="running"]');
+        if (running) return;
+        const count = host.querySelectorAll('.layer-card[data-layer="execution"]').length;
+        id = `layer-execution-${count + 1}`;
+      } else {
+        id = `layer-${layer}`;
+      }
+
+      if (document.getElementById(id)) return;  // 중복 방지
+
+      const icon = LAYER_ICONS[layer] || "🔹";
+      const name = LAYER_NAMES[layer] || layer;
+      const label = layer === "execution"
+        ? `${name} #${host.querySelectorAll('.layer-card[data-layer="execution"]').length + 1}`
+        : name;
+
+      const el = document.createElement("details");
+      el.id = id;
+      el.className = "layer-card";
+      el.dataset.layer = layer;
+      el.dataset.status = status;
+      el.innerHTML = `
+        <summary>
+          <span class="icon">${icon}</span>
+          <span class="name">${label}</span>
+          <span class="hint">${status === "running" ? "실행 중..." : ""}</span>
+        </summary>
+        <div class="body"><div class="placeholder" style="color:#6b7280;font-size:12px">대기 중...</div></div>
+      `;
+      host.appendChild(el);
+    }
+
+    function updateLayerCard(layer, status, output) {
+      const host = $("layer-inspector");
+      // execution은 running 상태인 마지막 카드를 업데이트
+      let el;
+      if (layer === "execution") {
+        const candidates = host.querySelectorAll('.layer-card[data-layer="execution"][data-status="running"]');
+        el = candidates[candidates.length - 1];
+      } else {
+        el = document.getElementById(`layer-${layer}`);
+      }
+      if (!el) {
+        // layer_start 없이 바로 complete 오면 카드 생성
+        addLayerCard(layer, "success");
+        el = layer === "execution"
+          ? host.querySelectorAll('.layer-card[data-layer="execution"]')[host.querySelectorAll('.layer-card[data-layer="execution"]').length - 1]
+          : document.getElementById(`layer-${layer}`);
+      }
+
+      el.dataset.status = status;
+      const hint = el.querySelector('summary .hint');
+      const body = el.querySelector('.body');
+
+      // 레이어별 핵심 요약 추출
+      const summary = summarizeLayer(layer, output);
+      if (hint) hint.textContent = summary.hint;
+
+      const kvHtml = summary.kv.length
+        ? `<div class="kv">${summary.kv.map(([k, v]) => `<div class="k">${escape(k)}</div><div class="v">${escape(v)}</div>`).join("")}</div>`
+        : "";
+
+      body.innerHTML = `
+        ${kvHtml}
+        <details><summary style="color:#6b7280;font-size:11px">원본 JSON 보기</summary>
+          <pre>${escape(JSON.stringify(output, null, 2))}</pre>
+        </details>
+      `;
+    }
+
+    function summarizeLayer(layer, output) {
+      const out = output || {};
+      const kv = [];
+      let hint = "";
+
+      if (layer === "cognitive") {
+        // v2: output = { structured_query: {targets, goal, tasks, meta} }
+        const sq = out.structured_query || {};
+        const targets = sq.targets || {};
+        const goal = sq.goal || {};
+        const tasks = sq.tasks || [];
+        const meta = sq.meta || {};
+        const ambig = meta.ambiguity || {};
+
+        if (targets.brand) kv.push(["brand", targets.brand]);
+        if (targets.product) kv.push(["product", targets.product]);
+        if (targets.source && targets.source !== "unknown") kv.push(["source", targets.source]);
+        if (goal.type) kv.push(["goal_type", goal.type]);
+        if (goal.depth) kv.push(["depth", goal.depth]);
+        if (goal.output_format) kv.push(["output_format", goal.output_format]);
+        if (tasks.length) kv.push(["tasks", tasks.map(t => t.id).join(", ")]);
+        if (meta.confidence != null) kv.push(["confidence", String(meta.confidence)]);
+        if (meta.missing && meta.missing.length) kv.push(["missing", meta.missing.join(", ")]);
+        if (ambig.is_ambiguous) kv.push(["ambiguity", ambig.severity || "true"]);
+        if (ambig.reasons && ambig.reasons.length) kv.push(["ambig_reasons", ambig.reasons.join(", ")]);
+
+        const domainHint = goal.type || meta.original_domain || "?";
+        const confHint = meta.confidence != null ? Number(meta.confidence).toFixed(2) : "?";
+        hint = `${domainHint} (conf ${confHint})`;
+      } else if (layer === "planning") {
+        // v2: output = { plan: {teams_selected, todos, dag, plan_notes} }
+        const plan = out.plan || {};
+        const todos = plan.todos || [];
+        const teams = plan.teams_selected || [];
+
+        if (teams.length) kv.push(["teams", teams.join(", ")]);
+        kv.push(["todo_count", String(todos.length)]);
+        if (todos.length) {
+          kv.push(["tools", todos.map(t => t.tool || "?").join(" → ")]);
+        }
+        if (plan.plan_notes) {
+          kv.push(["notes", plan.plan_notes.slice(0, 80) + (plan.plan_notes.length > 80 ? "..." : "")]);
+        }
+        hint = `${todos.length} todos${teams.length ? " · " + teams.map(t => t.replace("_team", "")).join("+") : ""}`;
+      } else if (layer === "execution") {
+        // v2: output = { execution_result: {plan_id, todos, phase_timings, total_duration_ms, overall_status} }
+        const execRes = out.execution_result || out.execution_results || {};
+        const todosDict = execRes.todos || {};
+        const phases = execRes.phase_timings || [];
+        const entries = Object.entries(todosDict);
+        const completed = entries.filter(([, r]) => r?.status === "completed").length;
+        const failed = entries.filter(([, r]) => r?.status === "failed").length;
+        const mock = entries.filter(([, r]) => r?.is_mock).length;
+        const totalMs = execRes.total_duration_ms;
+
+        if (entries.length) {
+          kv.push(["phases", String(phases.length)]);
+          kv.push(["todos", `${completed}/${entries.length} completed`]);
+          if (failed) kv.push(["failed", String(failed)]);
+          if (mock) kv.push(["mock", String(mock)]);
+          if (totalMs) kv.push(["total_duration", `${Math.round(totalMs)}ms`]);
+          kv.push(["status", execRes.overall_status || "?"]);
+          const lastEntry = entries[entries.length - 1];
+          if (lastEntry) kv.push(["last_tool", lastEntry[1]?.tool || "?"]);
+          hint = `${completed}/${entries.length} todos, ${phases.length} phases`;
+        } else {
+          hint = "no result";
+        }
+      } else if (layer === "response") {
+        // v2: output = { response: {format, text, summary, next_actions, attachments, meta} }
+        const resp = out.response || {};
+        const fmt = resp.format || "-";
+        const textLen = (resp.text || "").length;
+        const atts = (resp.attachments || []).length;
+        kv.push(["format", fmt]);
+        kv.push(["text_length", String(textLen)]);
+        if (atts) kv.push(["attachments", String(atts)]);
+        if (resp.summary) kv.push(["summary", resp.summary.slice(0, 80) + (resp.summary.length > 80 ? "..." : "")]);
+        if (resp.next_actions && resp.next_actions.length) kv.push(["next_actions", String(resp.next_actions.length)]);
+        hint = `${fmt}, ${textLen}자${atts ? " · " + atts + " 첨부" : ""}`;
+      }
+
+      return { hint, kv };
+    }
+
+    function escape(s) {
+      return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

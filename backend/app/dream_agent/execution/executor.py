@@ -3,22 +3,16 @@
 입력: Plan (Todo[] + DAG)
 출력: ExecutionResult (todo_id → TodoResult)
 
-실행 전략:
-  1. DAG에서 depends_on 전부 완료된 todo들을 "phase"로 그룹핑
-  2. 각 phase 내부는 asyncio.gather로 병렬 실행
-  3. 실패 시 즉시 halt (POC 방침, spec §2.4)
+Sprint 10 Phase 2: EventBus callback으로 todo_start/todo_complete/progress 실시간 전달.
 
-Tool 실행:
-  - implemented → ToolRegistry로 실제 Tool 인스턴스 호출
-  - stub        → mock_tools.mock_result() 반환
-
-Reference: docs/.claude/4layer_system/system_architecture.md  Execution Layer
+Reference: docs/agent_specs/system_architecture_spec_v1.5.md §2.4
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from app.core.logging import get_logger
@@ -40,23 +34,17 @@ logger = get_logger(__name__)
 # ────────────────────────────────────────────────────────
 
 def build_phases(plan: Plan) -> list[list[str]]:
-    """Plan의 DAG로부터 실행 phase 리스트 생성.
-
-    각 phase는 병렬 실행 가능한 todo_id 그룹.
-    """
     todo_by_id: dict[str, PlannedTodo] = {t.id: t for t in plan.todos}
     remaining = set(todo_by_id.keys())
     completed: set[str] = set()
     phases: list[list[str]] = []
 
     while remaining:
-        # depends_on이 전부 completed에 들어간 todo들
         ready = [
             tid for tid in remaining
             if all(dep in completed for dep in todo_by_id[tid].depends_on)
         ]
         if not ready:
-            # cycle or dangling dependency
             logger.error("DAG stuck — unresolvable deps", remaining=list(remaining))
             break
         phases.append(sorted(ready))
@@ -68,6 +56,78 @@ def build_phases(plan: Plan) -> list[list[str]]:
 
 
 # ────────────────────────────────────────────────────────
+# Tool 결과 1줄 요약
+# ────────────────────────────────────────────────────────
+
+def _generate_summary(tool_name: str, data: dict, is_mock: bool, status: str) -> str:
+    """Tool 결과에서 대시보드용 1줄 요약 생성."""
+    if status == "failed":
+        return "실패"
+    if status == "skipped":
+        return "건너뜀"
+
+    mock_tag = " (mock)" if is_mock else ""
+
+    if "collector" in tool_name:
+        count = data.get("count") or len(data.get("raw_reviews", []))
+        return f"{count}건 수집{mock_tag}"
+
+    if tool_name == "format_normalizer":
+        return f"{data.get('output', '?')}건 정규화"
+
+    if tool_name == "text_preprocessor":
+        before = data.get("before_count", 0)
+        after = data.get("after_count", 0)
+        dropped = before - after
+        return f"{after}건 정제 ({dropped}건 제거)"
+
+    if tool_name == "sentiment_analyzer":
+        sd = data.get("sentiment_distribution", {})
+        return f"긍정 {sd.get('positive', 0)}% / 중립 {sd.get('neutral', 0)}% / 부정 {sd.get('negative', 0)}%"
+
+    if tool_name == "keyword_extractor":
+        kws = data.get("top_keywords", [])
+        if kws:
+            names = [k.get("keyword", k) if isinstance(k, dict) else str(k) for k in kws[:3]]
+            return f"상위: {', '.join(names)}"
+        return f"{data.get('unique', '?')}개 키워드"
+
+    if tool_name == "insight_extractor":
+        count = len(data.get("insights", [])) or data.get("count", "?")
+        return f"인사이트 {count}개"
+
+    if tool_name == "report_writer":
+        length = data.get("length") or len(data.get("report_text", ""))
+        return f"보고서 {length}자"
+
+    if tool_name == "summary_generator":
+        length = data.get("length") or len(data.get("summary", ""))
+        return f"요약 {length}자"
+
+    if tool_name == "pdf_renderer":
+        return f"PDF {data.get('pages', '?')}p{mock_tag}"
+
+    if tool_name == "image_generator":
+        count = len(data.get("image_paths", []))
+        return f"이미지 {count}장{mock_tag}"
+
+    if tool_name == "storyboard_creator":
+        cuts = len((data.get("storyboard", {}) or {}).get("cuts", []))
+        return f"스토리보드 {cuts}컷{mock_tag}"
+
+    if tool_name == "slogan_writer":
+        count = len(data.get("slogans", []))
+        return f"슬로건 {count}개{mock_tag}"
+
+    if tool_name == "copy_generator":
+        return f"카피 생성{mock_tag}"
+
+    if is_mock:
+        return f"완료{mock_tag}"
+    return "완료"
+
+
+# ────────────────────────────────────────────────────────
 # 단일 Todo 실행
 # ────────────────────────────────────────────────────────
 
@@ -76,31 +136,22 @@ async def _run_single_todo(
     context: ExecutionContext,
     previous_results: dict[str, TodoResult],
 ) -> TodoResult:
-    """단일 Todo 실행 — real or mock"""
     pool = get_agent_pool()
     agent_name = todo.agent or ""
     tool_name = todo.tool or ""
     started = time.time()
 
-    # factual_lookup 등 tool 없는 todo → SKIPPED
     if not tool_name:
         return TodoResult(
-            todo_id=todo.id,
-            task_type=todo.task_type,
-            tool=None,
-            agent=agent_name or None,
-            status=TodoStatus.SKIPPED,
-            data={"reason": "no tool assigned"},
-            is_mock=False,
-            started_at=started,
-            ended_at=started,
-            duration_ms=0.0,
+            todo_id=todo.id, task_type=todo.task_type, tool=None,
+            agent=agent_name or None, status=TodoStatus.SKIPPED,
+            data={"reason": "no tool assigned"}, is_mock=False,
+            started_at=started, ended_at=started, duration_ms=0.0,
         )
 
     is_stub = pool.is_tool_stub(agent_name, tool_name)
     is_implemented = pool.is_tool_implemented(agent_name, tool_name)
 
-    # 선행 결과를 context에 실어주기 (Tool이 참조 가능)
     ctx = context.model_copy(
         update={
             "previous_results": {
@@ -112,16 +163,13 @@ async def _run_single_todo(
 
     try:
         if is_implemented:
-            # 실재 Tool
             tool_inst = pool.get_real_tool(tool_name)
             if tool_inst is None:
                 raise RuntimeError(f"Real tool '{tool_name}' load failed")
-            # 선행 결과에서 필요한 입력 주입 (best-effort)
             params = _inject_prev_outputs(todo.tool_params, previous_results)
             data = await tool_inst.execute(params, ctx)
             is_mock = False
         elif is_stub:
-            # Mock
             data = mock_result(tool_name, todo.tool_params)
             is_mock = True
         else:
@@ -131,15 +179,10 @@ async def _run_single_todo(
 
         ended = time.time()
         return TodoResult(
-            todo_id=todo.id,
-            task_type=todo.task_type,
-            tool=tool_name,
-            agent=agent_name,
-            status=TodoStatus.COMPLETED,
+            todo_id=todo.id, task_type=todo.task_type, tool=tool_name,
+            agent=agent_name, status=TodoStatus.COMPLETED,
             data=data if isinstance(data, dict) else {"result": data},
-            is_mock=is_mock,
-            started_at=started,
-            ended_at=ended,
+            is_mock=is_mock, started_at=started, ended_at=ended,
             duration_ms=(ended - started) * 1000,
         )
 
@@ -147,16 +190,10 @@ async def _run_single_todo(
         ended = time.time()
         logger.error("Todo execution failed", todo_id=todo.id, tool=tool_name, error=str(e))
         return TodoResult(
-            todo_id=todo.id,
-            task_type=todo.task_type,
-            tool=tool_name,
-            agent=agent_name,
-            status=TodoStatus.FAILED,
-            data={},
-            error=f"{type(e).__name__}: {e}",
-            is_mock=False,
-            started_at=started,
-            ended_at=ended,
+            todo_id=todo.id, task_type=todo.task_type, tool=tool_name,
+            agent=agent_name, status=TodoStatus.FAILED, data={},
+            error=f"{type(e).__name__}: {e}", is_mock=False,
+            started_at=started, ended_at=ended,
             duration_ms=(ended - started) * 1000,
         )
 
@@ -165,11 +202,6 @@ def _inject_prev_outputs(
     params: dict[str, Any],
     previous_results: dict[str, TodoResult],
 ) -> dict[str, Any]:
-    """선행 Todo의 produces 출력을 현재 Tool params에 주입 (key match).
-
-    예: text_preprocessor가 normalized_data를 요구하면
-        format_normalizer의 result['normalized_data']를 찾아서 주입.
-    """
     merged = dict(params)
     for r in previous_results.values():
         if r.status != TodoStatus.COMPLETED:
@@ -183,12 +215,16 @@ def _inject_prev_outputs(
     return merged
 
 
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 # ────────────────────────────────────────────────────────
-# 메인 Executor
+# 메인 Executor (Sprint 10: EventBus callback)
 # ────────────────────────────────────────────────────────
 
 class Executor:
-    """DAG 기반 Plan 실행"""
+    """DAG 기반 Plan 실행 — EventBus로 실시간 이벤트 전달."""
 
     async def execute(
         self,
@@ -196,28 +232,90 @@ class Executor:
         context: ExecutionContext | None = None,
     ) -> ExecutionResult:
         if context is None:
-            context = ExecutionContext(
-                session_id="sprint3_eval",
-                plan_id="plan_eval",
-            )
+            context = ExecutionContext(session_id="eval", plan_id="eval")
+
+        session_id = context.session_id
+
+        # EventBus import (순환 방지 위해 런타임)
+        try:
+            from api_v2.event_bus import EventBus
+        except ImportError:
+            EventBus = None
 
         result = ExecutionResult(plan_id=context.plan_id)
         phases = build_phases(plan)
         todo_by_id = {t.id: t for t in plan.todos}
+        total_todos = len(plan.todos)
 
         total_start = time.time()
         halt = False
+        completed_count = 0
 
         for phase_idx, phase in enumerate(phases, start=1):
             phase_start = time.time()
-            # 병렬 실행
             todos_in_phase = [todo_by_id[tid] for tid in phase]
+
+            # todo_start 이벤트 (Phase 내 모든 Todo)
+            if EventBus:
+                for t in todos_in_phase:
+                    await EventBus.emit(session_id, {
+                        "type": "todo_start",
+                        "session_id": session_id,
+                        "timestamp": _iso_now(),
+                        "data": {
+                            "todo_id": t.id,
+                            "tool": t.tool or "",
+                            "agent": t.agent or "",
+                            "team": t.team or "",
+                            "priority": t.priority,
+                        },
+                    })
+
+            # 병렬 실행
             results = await asyncio.gather(
                 *[_run_single_todo(t, context, result.todos) for t in todos_in_phase],
                 return_exceptions=False,
             )
+
             for r in results:
                 result.todos[r.todo_id] = r
+                completed_count += 1
+
+                # todo_complete 이벤트
+                if EventBus:
+                    summary = _generate_summary(
+                        r.tool or "", r.data if isinstance(r.data, dict) else {},
+                        r.is_mock, r.status.value,
+                    )
+                    await EventBus.emit(session_id, {
+                        "type": "todo_complete",
+                        "session_id": session_id,
+                        "timestamp": _iso_now(),
+                        "data": {
+                            "todo_id": r.todo_id,
+                            "tool": r.tool or "",
+                            "status": r.status.value,
+                            "duration_ms": round(r.duration_ms, 1),
+                            "is_mock": r.is_mock,
+                            "summary": summary,
+                        },
+                    })
+
+            # progress 이벤트
+            if EventBus:
+                pct = round(completed_count / total_todos * 100, 1) if total_todos else 0
+                await EventBus.emit(session_id, {
+                    "type": "progress",
+                    "session_id": session_id,
+                    "timestamp": _iso_now(),
+                    "data": {
+                        "completed": completed_count,
+                        "total": total_todos,
+                        "percent": pct,
+                        "phase": phase_idx,
+                        "phases_total": len(phases),
+                    },
+                })
 
             phase_end = time.time()
             result.phase_timings.append({
@@ -226,7 +324,7 @@ class Executor:
                 "duration_ms": round((phase_end - phase_start) * 1000, 1),
             })
 
-            # halt 조건
+            # halt
             for r in results:
                 if r.status == TodoStatus.FAILED:
                     result.overall_status = TodoStatus.FAILED

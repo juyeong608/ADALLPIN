@@ -40,6 +40,19 @@ async def execution_stage(state: AgentState) -> Command[Any]:
     plan_dict = state.get("plan") or {}
     session_id = state.get("session_id", "e2e")
 
+    # EventBus로 layer_start 직접 emit (astream은 노드 완료 후에야 보내므로 여기서 선발송)
+    try:
+        from api_v2.event_bus import EventBus
+        from datetime import datetime, timezone
+        await EventBus.emit(session_id, {
+            "type": "layer_start",
+            "session_id": session_id,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "data": {"layer": "execution"},
+        })
+    except (ImportError, Exception):
+        pass
+
     # 빈 plan (ambiguity / factual_lookup) → 스킵
     if not plan_dict.get("todos"):
         logger.info("execution skipped (empty plan)")

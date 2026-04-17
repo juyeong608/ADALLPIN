@@ -1,217 +1,487 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-  <meta charset="utf-8">
-  <title>Dream Agent — POC Dashboard</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADALLPIN Agent Dashboard</title>
   <style>
-    * { box-sizing: border-box; }
-    body {
-      font-family: -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
-      margin: 0; padding: 24px;
-      background: #0f1115; color: #e6e6e6;
-      max-width: 1100px; margin: 0 auto;
-    }
-    h1 { font-size: 18px; margin: 0 0 16px; color: #7dd3fc; }
-    h2 { font-size: 14px; margin: 16px 0 8px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
-    .row { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
-    textarea {
-      flex: 1; min-height: 64px; padding: 10px 12px;
-      background: #1a1d24; color: #e6e6e6; border: 1px solid #2a2e38; border-radius: 6px;
-      font-family: inherit; font-size: 14px; resize: vertical;
-    }
-    button {
-      padding: 10px 20px; background: #2563eb; color: white;
-      border: 0; border-radius: 6px; cursor: pointer; font-weight: 600;
-    }
-    button:hover { background: #1d4ed8; }
-    button:disabled { background: #4b5563; cursor: not-allowed; }
-    .status {
-      display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px;
-      background: #374151; margin-left: 8px;
-    }
-    .status.connected { background: #065f46; }
-    .status.running { background: #92400e; }
-    .status.complete { background: #1e40af; }
-    .status.error { background: #991b1b; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Segoe UI', -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; height: 100vh; overflow: hidden; }
 
-    .panel {
-      background: #1a1d24; border: 1px solid #2a2e38; border-radius: 8px;
-      padding: 14px 16px; margin-bottom: 12px;
-    }
-    .log-line {
-      font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px;
-      padding: 4px 0; border-bottom: 1px solid #1f242c; line-height: 1.5;
-    }
-    .log-line:last-child { border-bottom: 0; }
-    .log-line.layer { color: #7dd3fc; }
-    .log-line.todo { color: #fbbf24; }
-    .log-line.error { color: #f87171; }
-    .log-line.info { color: #94a3b8; }
-    .log-line .ts { color: #4b5563; margin-right: 8px; }
+    /* ─── 3-Panel Grid ─── */
+    .app { display: grid; grid-template-columns: 30% 40% 30%; height: 100vh; }
 
-    .insight {
-      padding: 8px 12px; margin: 6px 0; background: #1f242c; border-left: 3px solid;
-      border-radius: 4px;
-    }
-    .insight.high { border-color: #ef4444; }
-    .insight.medium { border-color: #f59e0b; }
-    .insight.low { border-color: #6b7280; }
-    .insight .t { font-weight: 600; margin-bottom: 2px; }
-    .insight .d { font-size: 13px; color: #cbd5e1; }
-    .insight .e { font-size: 11px; color: #6b7280; margin-top: 4px; }
+    /* ─── 채팅 패널 (왼쪽) ─── */
+    #chat-panel { display: flex; flex-direction: column; border-right: 1px solid #1e293b; background: #0f172a; }
+    #chat-header { padding: 12px 16px; background: #1e293b; display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 600; }
+    #chat-header .status { font-size: 12px; color: #94a3b8; }
+    #chat-header .status.connected { color: #22c55e; }
+    #chat-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .msg { padding: 10px 14px; border-radius: 12px; max-width: 90%; font-size: 13px; line-height: 1.5; word-break: break-word; }
+    .msg.user { background: #1d4ed8; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg.bot { background: #1e293b; color: #e2e8f0; align-self: flex-start; border-bottom-left-radius: 4px; }
+    .msg.bot .attachments { margin-top: 6px; font-size: 11px; color: #94a3b8; }
+    #chat-input { padding: 12px; background: #1e293b; display: flex; gap: 8px; }
+    #chat-input input { flex: 1; padding: 10px 14px; border: 1px solid #334155; border-radius: 8px; background: #0f172a; color: #e2e8f0; font-size: 13px; outline: none; }
+    #chat-input input:focus { border-color: #3b82f6; }
+    #chat-input button { padding: 10px 20px; background: #3b82f6; color: #fff; border: none; border-radius: 8px; font-size: 13px; cursor: pointer; font-weight: 600; }
+    #chat-input button:hover { background: #2563eb; }
+    #chat-input button:disabled { background: #475569; cursor: not-allowed; }
 
-    .kw-list { display: flex; flex-wrap: wrap; gap: 6px; }
-    .kw { padding: 3px 10px; background: #1f242c; border-radius: 12px; font-size: 12px; }
-    .kw .c { color: #7dd3fc; margin-left: 4px; }
+    /* ─── Todo 패널 (가운데) ─── */
+    #todo-panel { display: flex; flex-direction: column; border-right: 1px solid #1e293b; background: #0f172a; }
+    #todo-header { padding: 12px 16px; background: #1e293b; font-size: 14px; font-weight: 600; }
 
-    .sentiment-bars { display: flex; gap: 2px; height: 24px; border-radius: 4px; overflow: hidden; }
-    .sentiment-bars .bar { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
-    .bar.pos { background: #16a34a; }
-    .bar.neu { background: #6b7280; }
-    .bar.neg { background: #dc2626; }
+    /* Layer 프로그레스 */
+    #layer-progress { display: flex; gap: 4px; padding: 12px 16px; background: #0f172a; }
+    .layer-step { flex: 1; text-align: center; padding: 8px 4px; border-radius: 8px; background: #1e293b; font-size: 11px; transition: all 0.3s; }
+    .layer-step .icon { display: block; font-size: 16px; margin-bottom: 2px; }
+    .layer-step .label { display: block; font-weight: 500; }
+    .layer-step .time { display: block; font-size: 10px; color: #94a3b8; margin-top: 2px; }
+    .layer-step.pending { opacity: 0.4; }
+    .layer-step.running { background: #1e3a5f; border: 1px solid #3b82f6; opacity: 1; }
+    .layer-step.done { background: #14532d; border: 1px solid #22c55e; opacity: 1; }
+    .layer-step.error { background: #450a0a; border: 1px solid #ef4444; opacity: 1; }
 
-    .summary { font-size: 16px; color: #fbbf24; padding: 10px 0; line-height: 1.6; }
-    .report { white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: #d1d5db; }
-    pre { background: #0f1115; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 11px; color: #9ca3af; }
-    details > summary { cursor: pointer; color: #94a3b8; font-size: 12px; padding: 4px 0; }
+    /* Todo 리스트 */
+    #todo-list-area { flex: 1; overflow-y: auto; padding: 12px 16px; }
+    #todo-list-placeholder { color: #64748b; font-size: 13px; text-align: center; padding: 40px 0; }
+    .todo-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 4px; border-radius: 6px; background: #1e293b; font-size: 12px; transition: all 0.3s; }
+    .todo-item .check { font-size: 14px; flex-shrink: 0; }
+    .todo-item .tool-name { font-weight: 600; color: #93c5fd; min-width: 140px; }
+    .todo-item .duration { color: #94a3b8; min-width: 50px; text-align: right; }
+    .todo-item .summary { color: #a3e635; flex: 1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .todo-item.running { background: #1e3a5f; border-left: 3px solid #3b82f6; }
+    .todo-item.done { opacity: 0.8; }
+    .todo-item.failed { background: #450a0a; border-left: 3px solid #ef4444; }
+    .todo-item.done .summary { color: #86efac; }
+    .todo-item.failed .summary { color: #fca5a5; }
 
-    .layer-card {
-      border: 1px solid #2a2e38; border-radius: 6px; margin-bottom: 8px;
-      background: #1a1d24;
-    }
-    .layer-card > summary {
-      padding: 10px 14px; font-size: 13px; color: #e6e6e6;
-      display: flex; align-items: center; gap: 8px;
-    }
-    .layer-card > summary .icon { font-size: 16px; }
-    .layer-card > summary .name { font-weight: 600; color: #7dd3fc; }
-    .layer-card > summary .hint { color: #94a3b8; font-size: 11px; margin-left: auto; }
-    .layer-card[data-status="success"] { border-color: #065f46; }
-    .layer-card[data-status="running"] { border-color: #92400e; }
-    .layer-card .body { padding: 0 14px 12px; }
-    .layer-card .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px;
-                      font-size: 12px; margin: 8px 0; }
-    .layer-card .kv .k { color: #94a3b8; }
-    .layer-card .kv .v { color: #e6e6e6; }
+    /* Todo 하단 요약 */
+    #todo-footer { padding: 10px 16px; background: #1e293b; font-size: 12px; color: #94a3b8; display: flex; justify-content: space-between; }
+    #todo-footer .progress-bar { height: 4px; background: #334155; border-radius: 2px; flex: 1; margin-left: 12px; position: relative; }
+    #todo-footer .progress-fill { height: 100%; background: #22c55e; border-radius: 2px; transition: width 0.3s; width: 0%; }
+
+    /* ─── 결과 패널 (오른쪽) ─── */
+    #result-panel { display: flex; flex-direction: column; background: #0f172a; }
+    #result-header { padding: 12px 16px; background: #1e293b; font-size: 14px; font-weight: 600; }
+    #result-content { flex: 1; overflow-y: auto; padding: 12px; }
+    #result-placeholder { color: #64748b; font-size: 13px; text-align: center; padding: 40px 0; }
+
+    /* 결과 카드 */
+    .result-card { background: #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+    .result-card h4 { font-size: 13px; color: #93c5fd; margin-bottom: 6px; }
+    .result-card .body { font-size: 12px; line-height: 1.6; }
+
+    /* 감성 바 */
+    .sentiment-bars { display: flex; height: 24px; border-radius: 4px; overflow: hidden; margin: 6px 0; font-size: 11px; }
+    .sentiment-bars .bar { display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 500; }
+    .bar.pos { background: #22c55e; }
+    .bar.neu { background: #eab308; }
+    .bar.neg { background: #ef4444; }
+
+    /* 키워드 */
+    .kw-list { display: flex; flex-wrap: wrap; gap: 4px; }
+    .kw { background: #334155; padding: 3px 8px; border-radius: 12px; font-size: 11px; }
+
+    /* 보고서 */
+    .report-text { font-size: 12px; line-height: 1.6; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+
+    /* Raw JSON */
+    details { margin-top: 8px; }
+    details summary { font-size: 11px; color: #64748b; cursor: pointer; }
+    details pre { font-size: 10px; background: #0f172a; padding: 8px; border-radius: 4px; overflow-x: auto; max-height: 200px; margin-top: 4px; }
+
+    /* 스크롤바 */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
   </style>
 </head>
 <body>
-  <h1>🌙 Dream Agent — POC Dashboard <span id="ws-status" class="status">disconnected</span></h1>
+  <div class="app">
+    <!-- ═══ 채팅 패널 ═══ -->
+    <div id="chat-panel">
+      <div id="chat-header">
+        <span>💬 ADALLPIN Agent</span>
+        <span id="conn-status" class="status">● Connecting...</span>
+      </div>
+      <div id="chat-messages"></div>
+      <div id="chat-input">
+        <input id="input-box" type="text" placeholder="메시지 입력..." />
+        <button id="send-btn" onclick="sendMessage()">전송</button>
+      </div>
+    </div>
 
-  <div class="row">
-    <textarea id="input">블루밍글로우 네이버 리뷰 감성 분석하고 보고서 만들어줘</textarea>
-    <button id="run-btn" onclick="run()">실행</button>
-  </div>
+    <!-- ═══ Todo 패널 ═══ -->
+    <div id="todo-panel">
+      <div id="todo-header">📋 파이프라인 & 작업 현황</div>
 
-  <h2>📋 진행 로그</h2>
-  <div id="log" class="panel"></div>
+      <!-- Layer 프로그레스 -->
+      <div id="layer-progress">
+        <div class="layer-step pending" id="lp-cognitive">
+          <span class="icon">🧠</span>
+          <span class="label">Cognitive</span>
+          <span class="time" id="lp-cognitive-time"></span>
+        </div>
+        <div class="layer-step pending" id="lp-planning">
+          <span class="icon">📋</span>
+          <span class="label">Planning</span>
+          <span class="time" id="lp-planning-time"></span>
+        </div>
+        <div class="layer-step pending" id="lp-execution">
+          <span class="icon">⚡</span>
+          <span class="label">Execution</span>
+          <span class="time" id="lp-execution-time"></span>
+        </div>
+        <div class="layer-step pending" id="lp-response">
+          <span class="icon">💬</span>
+          <span class="label">Response</span>
+          <span class="time" id="lp-response-time"></span>
+        </div>
+      </div>
 
-  <h2>🔍 레이어 인스펙터</h2>
-  <div id="layer-inspector">
-    <div class="panel" style="color:#6b7280">실행하면 레이어별 입출력이 표시됩니다.</div>
-  </div>
+      <!-- Todo 리스트 -->
+      <div id="todo-list-area">
+        <div id="todo-list-placeholder">쿼리를 입력하면 작업 계획이 표시됩니다</div>
+        <div id="todo-list"></div>
+      </div>
 
-  <h2>📊 결과</h2>
-  <div id="result-area">
-    <div class="panel" style="color:#6b7280">실행을 시작하면 결과가 여기에 표시됩니다.</div>
+      <!-- 하단 요약 -->
+      <div id="todo-footer">
+        <span id="todo-stats">대기 중</span>
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- ═══ 결과 패널 ═══ -->
+    <div id="result-panel">
+      <div id="result-header">📊 결과</div>
+      <div id="result-content">
+        <div id="result-placeholder">작업이 완료되면 결과가 표시됩니다</div>
+      </div>
+    </div>
   </div>
 
   <script>
-    const userId = "demo";
-    const wsUrl = `ws://${location.host}/ws/stream?user_id=${userId}`;
-    let sessionId = null;  // 서버가 매 실행마다 발급
-    const $ = (id) => document.getElementById(id);
-    const setStatus = (cls, text) => {
-      const s = $("ws-status");
-      s.className = "status " + cls;
-      s.textContent = text;
-    };
-    const log = (cls, text) => {
-      const ts = new Date().toLocaleTimeString();
-      const line = document.createElement("div");
-      line.className = "log-line " + cls;
-      line.innerHTML = `<span class="ts">${ts}</span>${text}`;
-      $("log").appendChild(line);
-      $("log").scrollTop = $("log").scrollHeight;
-    };
+    const $ = id => document.getElementById(id);
+    let ws = null;
+    let sessionId = null;
+    let layerStartTimes = {};
+    let currentTodos = [];
 
-    let ws;
+    // ─── WebSocket ───
     function connect() {
+      const wsUrl = `ws://${location.host}/ws/stream?user_id=demo`;
       ws = new WebSocket(wsUrl);
-      ws.onopen = () => { setStatus("connected", "connected · " + userId); log("info", "WebSocket 연결됨"); };
-      ws.onclose = () => { setStatus("error", "disconnected"); log("error", "연결 끊김"); };
-      ws.onerror = () => log("error", "WebSocket 에러");
-      ws.onmessage = (e) => {
-        const msg = JSON.parse(e.data);
-        handleMessage(msg);
+
+      ws.onopen = () => {
+        $("conn-status").textContent = "● Connected";
+        $("conn-status").className = "status connected";
+      };
+
+      ws.onclose = () => {
+        $("conn-status").textContent = "● Disconnected";
+        $("conn-status").className = "status";
+        setTimeout(connect, 3000);
+      };
+
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        handleEvent(msg);
       };
     }
 
-    function run() {
-      $("run-btn").disabled = true;
-      $("log").innerHTML = "";
-      $("layer-inspector").innerHTML = "";
-      $("result-area").innerHTML = '<div class="panel" style="color:#6b7280">실행 중...</div>';
-      setStatus("running", "running");
-      const text = $("input").value.trim();
-      const payload = JSON.stringify({type: "start", message: text, language: "ko"});
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        log("error", "WebSocket 미연결 - 새로 연결 시도");
-        connect();
-        setTimeout(() => ws.send(payload), 500);
-      } else {
-        ws.send(payload);
+    function sendMessage() {
+      const input = $("input-box");
+      const text = input.value.trim();
+      if (!text || !ws) return;
+
+      // 채팅에 사용자 메시지 추가
+      addChatMessage("user", text);
+
+      // UI 리셋
+      resetPipeline();
+
+      // WebSocket 전송
+      ws.send(JSON.stringify({ type: "start", message: text, language: "ko" }));
+      input.value = "";
+      $("send-btn").disabled = true;
+    }
+
+    $("input-box").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMessage();
+    });
+
+    // ─── 이벤트 핸들러 ───
+    function handleEvent(msg) {
+      const type = msg.type;
+      const data = msg.data || {};
+
+      if (type === "connected") {
+        sessionId = msg.session_id;
+
+      } else if (type === "layer_start") {
+        const layer = data.layer;
+        // 이미 done인 레이어는 astream의 뒤늦은 layer_start로 다시 running 안 함
+        const el = $(`lp-${layer}`);
+        if (el && el.classList.contains("done")) {
+          // skip — EventBus 기반으로 이미 done 처리됨
+        } else {
+          layerStartTimes[layer] = layerStartTimes[layer] || Date.now();
+          setLayerStatus(layer, "running");
+        }
+
+      } else if (type === "layer_complete") {
+        const layer = data.layer;
+        const elapsed = layerStartTimes[layer] ? ((Date.now() - layerStartTimes[layer]) / 1000).toFixed(1) : "?";
+        setLayerStatus(layer, "done", elapsed + "s");
+
+        const output = data.output || {};
+
+        // Planning 완료 → Todo 리스트 렌더링
+        if (layer === "planning") {
+          const plan = output.plan || {};
+          const todos = plan.todos || [];
+          renderTodoList(todos);
+        }
+
+        // Execution 완료 → Todo 상태 일괄 업데이트
+        if (layer === "execution") {
+          const execResult = output.execution_result || {};
+          const execTodos = execResult.todos || {};
+          updateTodosFromExecution(execTodos);
+        }
+
+        // Cognitive 완료 → 상단 요약
+        if (layer === "cognitive") {
+          const sq = output.structured_query || {};
+          showCognitiveHint(sq);
+        }
+
+      } else if (type === "complete") {
+        $("send-btn").disabled = false;
+        const result = data.result || {};
+        const execResults = data.execution_result || data.execution_results || {};
+        renderResult(result, execResults);
+
+        // 채팅에 봇 응답 추가
+        const text = result.text || "작업이 완료되었습니다.";
+        const atts = result.attachments || [];
+        addChatMessage("bot", text, atts);
+
+      } else if (type === "error") {
+        $("send-btn").disabled = false;
+        setLayerStatus("response", "error");
+        addChatMessage("bot", `❌ 오류: ${data.message || "알 수 없는 오류"}`);
+
+      } else if (type === "todo_start") {
+        // Execution이 아직 pending이면 자동으로 running 전환
+        // (astream은 노드 완료 후에야 layer_start를 보내므로 EventBus가 먼저 옴)
+        const execEl = $("lp-execution");
+        if (execEl && execEl.classList.contains("pending")) {
+          setLayerStatus("execution", "running");
+          layerStartTimes["execution"] = Date.now();
+        }
+        setTodoStatus(data.todo_id, "running");
+
+      } else if (type === "todo_complete") {
+        // Phase 2용
+        setTodoStatus(data.todo_id, data.status || "completed", data.duration_ms, data.summary);
+
+      } else if (type === "progress") {
+        // Phase 2용
+        updateProgress(data.completed, data.total);
       }
     }
 
-    function handleMessage(msg) {
-      const d = msg.data || {};
-      switch (msg.type) {
-        case "connected":
-          sessionId = msg.session_id;
-          log("info", `세션: ${sessionId}`);
-          break;
-        case "layer_start":
-          log("layer", `▸ Layer 시작: ${d.layer || msg.layer}`);
-          addLayerCard(d.layer || msg.layer, "running");
-          break;
-        case "layer_complete":
-          log("layer", `✓ Layer 완료: ${d.layer || msg.layer}`);
-          updateLayerCard(d.layer || msg.layer, "success", d.output || {});
-          break;
-        case "todo_started":
-        case "todo_update":
-          log("todo", `• Todo: ${JSON.stringify(d)}`);
-          break;
-        case "execution_progress":
-          log("todo", `• 진행: ${JSON.stringify(msg)}`);
-          break;
-        case "complete":
-          setStatus("complete", "complete");
-          log("info", "✅ 완료");
-          renderResult(d.result, d.execution_results);
-          $("run-btn").disabled = false;
-          break;
-        case "error":
-          setStatus("error", "error");
-          log("error", "❌ " + (d.message || d.code || JSON.stringify(msg)));
-          $("run-btn").disabled = false;
-          break;
-        case "pong":
-          break;
-        default:
-          log("info", `[${msg.type}] ${JSON.stringify(msg).slice(0, 200)}`);
+    // ─── 채팅 ───
+    function addChatMessage(role, text, attachments) {
+      const el = document.createElement("div");
+      el.className = `msg ${role}`;
+      el.textContent = text;
+
+      if (attachments && attachments.length > 0) {
+        const attEl = document.createElement("div");
+        attEl.className = "attachments";
+        attEl.textContent = `📎 첨부 ${attachments.length}개: ${attachments.map(a => a.caption || a.kind || "파일").join(", ")}`;
+        el.appendChild(attEl);
+      }
+
+      $("chat-messages").appendChild(el);
+      $("chat-messages").scrollTop = $("chat-messages").scrollHeight;
+    }
+
+    // ─── Layer 프로그레스 ───
+    function setLayerStatus(layer, status, timeText) {
+      const el = $(`lp-${layer}`);
+      if (!el) return;
+      el.className = `layer-step ${status}`;
+      if (timeText) {
+        const timeEl = $(`lp-${layer}-time`);
+        if (timeEl) timeEl.textContent = timeText;
       }
     }
 
-    function renderResult(result, executionResults) {
+    function resetPipeline() {
+      ["cognitive", "planning", "execution", "response"].forEach(l => {
+        setLayerStatus(l, "pending");
+        const t = $(`lp-${l}-time`);
+        if (t) t.textContent = "";
+      });
+      layerStartTimes = {};
+      currentTodos = [];
+      $("todo-list").innerHTML = "";
+      $("todo-list-placeholder").style.display = "block";
+      $("todo-stats").textContent = "대기 중";
+      $("progress-fill").style.width = "0%";
+      $("result-content").innerHTML = '<div id="result-placeholder">작업이 완료되면 결과가 표시됩니다</div>';
+    }
+
+    // ─── Cognitive 힌트 ───
+    function showCognitiveHint(sq) {
+      const targets = sq.targets || {};
+      const goal = sq.goal || {};
+      const tasks = sq.tasks || [];
+      const meta = sq.meta || {};
+      const hint = `${targets.brand || "?"} · ${goal.depth || "?"} · ${tasks.map(t => t.id).join(", ") || "?"}`;
+      // Cognitive 타임 옆에 작은 힌트
+      const timeEl = $("lp-cognitive-time");
+      if (timeEl) {
+        const existing = timeEl.textContent;
+        timeEl.textContent = existing + " " + (goal.type || "");
+      }
+    }
+
+    // ─── Todo 리스트 ───
+    function renderTodoList(todos) {
+      currentTodos = todos;
+      $("todo-list-placeholder").style.display = "none";
+      const container = $("todo-list");
+      container.innerHTML = "";
+
+      todos.forEach((todo, i) => {
+        const el = document.createElement("div");
+        el.className = "todo-item pending";
+        el.id = `todo-${todo.id}`;
+        el.innerHTML = `
+          <span class="check">⏳</span>
+          <span class="tool-name">${todo.tool || todo.task_type || "?"}</span>
+          <span class="duration"></span>
+          <span class="summary">${todo.rationale || "대기"}</span>
+        `;
+        container.appendChild(el);
+      });
+
+      $("todo-stats").textContent = `0/${todos.length} 완료`;
+    }
+
+    // ─── Execution 완료 후 Todo 일괄 업데이트 (Phase 1) ───
+    function updateTodosFromExecution(execTodos) {
+      let completed = 0;
+      let total = currentTodos.length;
+
+      for (const [todoId, result] of Object.entries(execTodos)) {
+        const status = result.status || "completed";
+        const duration = result.duration_ms ? (result.duration_ms / 1000).toFixed(1) + "s" : "";
+        const summary = generateSummary(result);
+        setTodoStatus(todoId, status, result.duration_ms, summary);
+        if (status === "completed") completed++;
+      }
+
+      $("todo-stats").textContent = `${completed}/${total} 완료`;
+      updateProgress(completed, total);
+    }
+
+    // ─── 개별 Todo 상태 업데이트 ───
+    function setTodoStatus(todoId, status, durationMs, summary) {
+      const el = $(`todo-${todoId}`);
+      if (!el) return;
+
+      el.className = `todo-item ${status === "completed" ? "done" : status === "failed" ? "failed" : status === "running" ? "running" : "pending"}`;
+
+      const checkEl = el.querySelector(".check");
+      if (checkEl) {
+        checkEl.textContent = status === "completed" ? "✅" : status === "failed" ? "❌" : status === "running" ? "🔄" : "⏳";
+      }
+
+      if (durationMs) {
+        const durEl = el.querySelector(".duration");
+        if (durEl) durEl.textContent = (durationMs / 1000).toFixed(1) + "s";
+      }
+
+      if (summary) {
+        const sumEl = el.querySelector(".summary");
+        if (sumEl) sumEl.textContent = summary;
+      }
+    }
+
+    // ─── Tool 결과 1줄 요약 생성 (Phase 1: 클라이언트 사이드) ───
+    function generateSummary(result) {
+      const data = result.data || {};
+      const tool = result.tool || "";
+
+      if (tool.includes("collector")) {
+        return `${data.count || data.raw_reviews?.length || "?"}건 수집`;
+      }
+      if (tool === "format_normalizer") {
+        return `${data.output || data.normalized_reviews?.length || "?"}건 정규화`;
+      }
+      if (tool === "text_preprocessor") {
+        return `${data.after_count || "?"}건 정제 (${data.before_count - data.after_count || 0}건 제거)`;
+      }
+      if (tool === "sentiment_analyzer") {
+        const sd = data.sentiment_distribution || {};
+        return `긍정 ${sd.positive || 0}% / 중립 ${sd.neutral || 0}% / 부정 ${sd.negative || 0}%`;
+      }
+      if (tool === "keyword_extractor") {
+        const kws = (data.top_keywords || []).slice(0, 3).map(k => k.keyword || k).join(", ");
+        return kws ? `상위: ${kws}` : `${data.unique || "?"}개 키워드`;
+      }
+      if (tool === "insight_extractor") {
+        return `인사이트 ${(data.insights || []).length || data.count || "?"}개`;
+      }
+      if (tool === "report_writer") {
+        return `보고서 ${data.length || (data.report_text || "").length || "?"}자`;
+      }
+      if (tool === "summary_generator") {
+        return `요약 ${(data.summary || "").length || data.length || "?"}자`;
+      }
+      if (tool === "pdf_renderer") {
+        return `PDF ${data.pages || "?"}p ${data._mock ? "(mock)" : ""}`;
+      }
+      if (tool === "image_generator") {
+        return `이미지 ${(data.image_paths || []).length || "?"}장 ${data._mock ? "(mock)" : ""}`;
+      }
+      if (tool === "storyboard_creator") {
+        const cuts = data.storyboard?.cuts?.length || "?";
+        return `스토리보드 ${cuts}컷 ${data._mock ? "(mock)" : ""}`;
+      }
+      if (tool === "slogan_writer") {
+        return `슬로건 ${(data.slogans || []).length || "?"}개 ${data._mock ? "(mock)" : ""}`;
+      }
+      if (tool === "copy_generator") {
+        return `카피 생성 ${data._mock ? "(mock)" : ""}`;
+      }
+      if (result.is_mock) return "완료 (mock)";
+      if (result.status === "failed") return result.error || "실패";
+      if (result.status === "skipped") return "건너뜀";
+      return "완료";
+    }
+
+    // ─── 프로그레스 ───
+    function updateProgress(completed, total) {
+      const pct = total > 0 ? (completed / total * 100) : 0;
+      $("progress-fill").style.width = pct + "%";
+      $("todo-stats").textContent = `${completed}/${total} 완료`;
+    }
+
+    // ─── 결과 렌더링 ───
+    function renderResult(result, execResults) {
       const r = result || {};
-      const response = r.response || r;  // response_result.response 또는 flat
-      const exec = executionResults || {};
-
-      // v2: exec 는 ExecutionResult {plan_id, todos: {todo_id: TodoResult}, phase_timings, ...}
-      // v1 호환: exec가 바로 {todo_id: {data: ...}} 일 수도 있으므로 둘 다 지원
+      const exec = execResults || {};
       const todosDict = exec.todos || exec;
+
       const findInExec = (key) => {
         for (const todoId in todosDict) {
           const entry = todosDict[todoId] || {};
@@ -225,21 +495,21 @@
       const sentiment = findInExec("sentiment_distribution");
       const keywords = findInExec("top_keywords");
       const insights = findInExec("insights");
-      const report = response.text || findInExec("report_text");
-      const summary = response.summary || findInExec("summary");
-      const nextActions = response.next_actions;
+      const report = r.text || findInExec("report_text");
+      const summary = r.summary || findInExec("summary");
+      const nextActions = r.next_actions;
 
       const html = [];
 
       if (summary) {
-        html.push(`<div class="panel"><h2>📌 한 줄 요약</h2><div class="summary">${escape(summary)}</div></div>`);
+        html.push(`<div class="result-card"><h4>📌 요약</h4><div class="body">${esc(summary)}</div></div>`);
       }
 
       if (sentiment) {
         const p = Number(sentiment.positive) || 0;
         const nu = Number(sentiment.neutral) || 0;
         const ng = Number(sentiment.negative) || 0;
-        html.push(`<div class="panel"><h2>💬 감성 분포 (${sentiment.total_count || ""}건)</h2>
+        html.push(`<div class="result-card"><h4>💬 감성 분포 (${sentiment.total_count || ""}건)</h4>
           <div class="sentiment-bars">
             <div class="bar pos" style="flex:${p}">긍정 ${p}%</div>
             <div class="bar neu" style="flex:${nu}">중립 ${nu}%</div>
@@ -249,218 +519,43 @@
 
       if (insights && insights.length) {
         const items = insights.map(i =>
-          `<div class="insight ${i.importance||'medium'}">
-             <div class="t">[${i.importance||'?'}] ${escape(i.title||'')}</div>
-             <div class="d">${escape(i.description||'')}</div>
-             ${i.evidence ? `<div class="e">근거: ${escape(i.evidence)}</div>` : ''}
-           </div>`).join("");
-        html.push(`<div class="panel"><h2>💡 인사이트</h2>${items}</div>`);
+          `<div style="margin-bottom:6px"><strong>[${i.importance||'?'}]</strong> ${esc(i.title||'')} — ${esc(i.description||'')}</div>`).join("");
+        html.push(`<div class="result-card"><h4>💡 인사이트</h4><div class="body">${items}</div></div>`);
       }
 
       if (keywords && keywords.length) {
-        const items = keywords.map(k =>
-          `<span class="kw">${escape(k.keyword||k)}<span class="c">${k.count||""}</span></span>`).join("");
-        html.push(`<div class="panel"><h2>🔑 키워드</h2><div class="kw-list">${items}</div></div>`);
+        const items = keywords.map(k => `<span class="kw">${esc(k.keyword||k)} ${k.count ? "("+k.count+")" : ""}</span>`).join("");
+        html.push(`<div class="result-card"><h4>🔑 키워드</h4><div class="kw-list">${items}</div></div>`);
       }
 
       if (nextActions && nextActions.length) {
-        const items = nextActions.map(a => `<li>${escape(a)}</li>`).join("");
-        html.push(`<div class="panel"><h2>🎯 다음 액션</h2><ul>${items}</ul></div>`);
+        const items = nextActions.map(a => `<li>${esc(a)}</li>`).join("");
+        html.push(`<div class="result-card"><h4>🎯 다음 액션</h4><ul style="padding-left:16px;font-size:12px">${items}</ul></div>`);
       }
 
       if (report) {
-        // 간단 마크다운: #, ##, **굵게** 처리
-        const rendered = escape(report)
-          .replace(/^### (.*$)/gm, '<h3>$1</h3>')
-          .replace(/^## (.*$)/gm, '<h2 style="color:#7dd3fc;font-size:15px;margin-top:12px">$1</h2>')
-          .replace(/^# (.*$)/gm, '<h1 style="color:#fbbf24;font-size:17px">$1</h1>')
-          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-        html.push(`<div class="panel"><h2>📄 보고서</h2><div class="report">${rendered}</div></div>`);
+        const rendered = esc(report).replace(/\n/g, "<br>");
+        html.push(`<div class="result-card"><h4>📄 응답</h4><div class="report-text">${rendered}</div></div>`);
       }
 
-      html.push(`<div class="panel"><details><summary>🛠 Raw (result + execution_results)</summary><pre>${escape(JSON.stringify({result: r, execution_results: exec}, null, 2))}</pre></details></div>`);
-      $("result-area").innerHTML = html.join("");
-    }
-
-    // ─── Layer Inspector ───
-    const LAYER_ICONS = { cognitive: "🧠", planning: "📋", execution: "⚡", response: "💬" };
-    const LAYER_NAMES = { cognitive: "Cognitive", planning: "Planning", execution: "Execution", response: "Response" };
-
-    function layerCardId(layer) {
-      // execution은 여러 번 실행되므로 index 붙여 누적
-      if (layer !== "execution") return `layer-${layer}`;
-      // execution 중복 처리
-      const count = document.querySelectorAll('[id^="layer-execution-"]').length;
-      return `layer-execution-${count + 1}`;
-    }
-
-    function addLayerCard(layer, status) {
-      const host = $("layer-inspector");
-      // 첫 추가 시 placeholder 제거
-      if (host.querySelector('.panel[style*="6b7280"]')) host.innerHTML = "";
-
-      let id;
-      if (layer === "execution") {
-        // running execution 카드가 있으면 재사용, 아니면 새로
-        const running = host.querySelector('.layer-card[data-layer="execution"][data-status="running"]');
-        if (running) return;
-        const count = host.querySelectorAll('.layer-card[data-layer="execution"]').length;
-        id = `layer-execution-${count + 1}`;
-      } else {
-        id = `layer-${layer}`;
+      // 첨부파일
+      const atts = r.attachments || [];
+      if (atts.length) {
+        const items = atts.map(a => `<div>📎 ${esc(a.caption || a.kind || "첨부")} — ${a.path || a.url || ""}</div>`).join("");
+        html.push(`<div class="result-card"><h4>📁 첨부 (${atts.length})</h4><div class="body">${items}</div></div>`);
       }
 
-      if (document.getElementById(id)) return;  // 중복 방지
+      // Raw
+      html.push(`<details><summary>🛠 Raw JSON</summary><pre>${esc(JSON.stringify({result: r, execution: exec}, null, 2))}</pre></details>`);
 
-      const icon = LAYER_ICONS[layer] || "🔹";
-      const name = LAYER_NAMES[layer] || layer;
-      const label = layer === "execution"
-        ? `${name} #${host.querySelectorAll('.layer-card[data-layer="execution"]').length + 1}`
-        : name;
-
-      const el = document.createElement("details");
-      el.id = id;
-      el.className = "layer-card";
-      el.dataset.layer = layer;
-      el.dataset.status = status;
-      el.innerHTML = `
-        <summary>
-          <span class="icon">${icon}</span>
-          <span class="name">${label}</span>
-          <span class="hint">${status === "running" ? "실행 중..." : ""}</span>
-        </summary>
-        <div class="body"><div class="placeholder" style="color:#6b7280;font-size:12px">대기 중...</div></div>
-      `;
-      host.appendChild(el);
+      $("result-content").innerHTML = html.join("");
     }
 
-    function updateLayerCard(layer, status, output) {
-      const host = $("layer-inspector");
-      // execution은 running 상태인 마지막 카드를 업데이트
-      let el;
-      if (layer === "execution") {
-        const candidates = host.querySelectorAll('.layer-card[data-layer="execution"][data-status="running"]');
-        el = candidates[candidates.length - 1];
-      } else {
-        el = document.getElementById(`layer-${layer}`);
-      }
-      if (!el) {
-        // layer_start 없이 바로 complete 오면 카드 생성
-        addLayerCard(layer, "success");
-        el = layer === "execution"
-          ? host.querySelectorAll('.layer-card[data-layer="execution"]')[host.querySelectorAll('.layer-card[data-layer="execution"]').length - 1]
-          : document.getElementById(`layer-${layer}`);
-      }
-
-      el.dataset.status = status;
-      const hint = el.querySelector('summary .hint');
-      const body = el.querySelector('.body');
-
-      // 레이어별 핵심 요약 추출
-      const summary = summarizeLayer(layer, output);
-      if (hint) hint.textContent = summary.hint;
-
-      const kvHtml = summary.kv.length
-        ? `<div class="kv">${summary.kv.map(([k, v]) => `<div class="k">${escape(k)}</div><div class="v">${escape(v)}</div>`).join("")}</div>`
-        : "";
-
-      body.innerHTML = `
-        ${kvHtml}
-        <details><summary style="color:#6b7280;font-size:11px">원본 JSON 보기</summary>
-          <pre>${escape(JSON.stringify(output, null, 2))}</pre>
-        </details>
-      `;
-    }
-
-    function summarizeLayer(layer, output) {
-      const out = output || {};
-      const kv = [];
-      let hint = "";
-
-      if (layer === "cognitive") {
-        // v2: output = { structured_query: {targets, goal, tasks, meta} }
-        const sq = out.structured_query || {};
-        const targets = sq.targets || {};
-        const goal = sq.goal || {};
-        const tasks = sq.tasks || [];
-        const meta = sq.meta || {};
-        const ambig = meta.ambiguity || {};
-
-        if (targets.brand) kv.push(["brand", targets.brand]);
-        if (targets.product) kv.push(["product", targets.product]);
-        if (targets.source && targets.source !== "unknown") kv.push(["source", targets.source]);
-        if (goal.type) kv.push(["goal_type", goal.type]);
-        if (goal.depth) kv.push(["depth", goal.depth]);
-        if (goal.output_format) kv.push(["output_format", goal.output_format]);
-        if (tasks.length) kv.push(["tasks", tasks.map(t => t.id).join(", ")]);
-        if (meta.confidence != null) kv.push(["confidence", String(meta.confidence)]);
-        if (meta.missing && meta.missing.length) kv.push(["missing", meta.missing.join(", ")]);
-        if (ambig.is_ambiguous) kv.push(["ambiguity", ambig.severity || "true"]);
-        if (ambig.reasons && ambig.reasons.length) kv.push(["ambig_reasons", ambig.reasons.join(", ")]);
-
-        const domainHint = goal.type || meta.original_domain || "?";
-        const confHint = meta.confidence != null ? Number(meta.confidence).toFixed(2) : "?";
-        hint = `${domainHint} (conf ${confHint})`;
-      } else if (layer === "planning") {
-        // v2: output = { plan: {teams_selected, todos, dag, plan_notes} }
-        const plan = out.plan || {};
-        const todos = plan.todos || [];
-        const teams = plan.teams_selected || [];
-
-        if (teams.length) kv.push(["teams", teams.join(", ")]);
-        kv.push(["todo_count", String(todos.length)]);
-        if (todos.length) {
-          kv.push(["tools", todos.map(t => t.tool || "?").join(" → ")]);
-        }
-        if (plan.plan_notes) {
-          kv.push(["notes", plan.plan_notes.slice(0, 80) + (plan.plan_notes.length > 80 ? "..." : "")]);
-        }
-        hint = `${todos.length} todos${teams.length ? " · " + teams.map(t => t.replace("_team", "")).join("+") : ""}`;
-      } else if (layer === "execution") {
-        // v2: output = { execution_result: {plan_id, todos, phase_timings, total_duration_ms, overall_status} }
-        const execRes = out.execution_result || out.execution_results || {};
-        const todosDict = execRes.todos || {};
-        const phases = execRes.phase_timings || [];
-        const entries = Object.entries(todosDict);
-        const completed = entries.filter(([, r]) => r?.status === "completed").length;
-        const failed = entries.filter(([, r]) => r?.status === "failed").length;
-        const mock = entries.filter(([, r]) => r?.is_mock).length;
-        const totalMs = execRes.total_duration_ms;
-
-        if (entries.length) {
-          kv.push(["phases", String(phases.length)]);
-          kv.push(["todos", `${completed}/${entries.length} completed`]);
-          if (failed) kv.push(["failed", String(failed)]);
-          if (mock) kv.push(["mock", String(mock)]);
-          if (totalMs) kv.push(["total_duration", `${Math.round(totalMs)}ms`]);
-          kv.push(["status", execRes.overall_status || "?"]);
-          const lastEntry = entries[entries.length - 1];
-          if (lastEntry) kv.push(["last_tool", lastEntry[1]?.tool || "?"]);
-          hint = `${completed}/${entries.length} todos, ${phases.length} phases`;
-        } else {
-          hint = "no result";
-        }
-      } else if (layer === "response") {
-        // v2: output = { response: {format, text, summary, next_actions, attachments, meta} }
-        const resp = out.response || {};
-        const fmt = resp.format || "-";
-        const textLen = (resp.text || "").length;
-        const atts = (resp.attachments || []).length;
-        kv.push(["format", fmt]);
-        kv.push(["text_length", String(textLen)]);
-        if (atts) kv.push(["attachments", String(atts)]);
-        if (resp.summary) kv.push(["summary", resp.summary.slice(0, 80) + (resp.summary.length > 80 ? "..." : "")]);
-        if (resp.next_actions && resp.next_actions.length) kv.push(["next_actions", String(resp.next_actions.length)]);
-        hint = `${fmt}, ${textLen}자${atts ? " · " + atts + " 첨부" : ""}`;
-      }
-
-      return { hint, kv };
-    }
-
-    function escape(s) {
+    function esc(s) {
       return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
     }
 
+    // ─── 시작 ───
     connect();
   </script>
 </body>
