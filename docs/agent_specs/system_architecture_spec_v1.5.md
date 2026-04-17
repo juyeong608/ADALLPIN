@@ -4,14 +4,28 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | **검증 완료** (POC E2E 통과, Sprint 0~8) |
-| 버전 | **v1.4.1** |
-| 최종 수정일 | 2026-04-16 |
-| 이전 버전 | v1.3 (2026-04-13), v1.4 (2026-04-16 초판) |
+| 진행상태 | **검증 완료** (POC E2E 통과, Sprint 0~9) |
+| 버전 | **v1.5** |
+| 최종 수정일 | 2026-04-17 |
+| 이전 버전 | v1.4.1 (2026-04-16) |
 
 ---
 
-## 0. v1.4 요약 (What's New)
+## 0. v1.5 요약 (What's New)
+
+v1.4.1 → v1.5는 **Sprint 9의 모델 전환 + 3계층 프롬프트 도입**을 반영.
+
+### v1.5 핵심 변경 (Sprint 9)
+
+| 영역 | v1.4.1 | v1.5 |
+|---|---|---|
+| **LLM 모델** | gpt-4o 단일 | **레이어별 분기**: cognitive/planning/execution=`gpt-5.4-mini`, response=`gpt-5.4-nano` |
+| **Planning 프롬프트** | 단일 프롬프트 13KB (카탈로그 통째 주입) | **3계층 분리** (Stage 1 팀→Stage 2 Agent→Stage 3 Todo, 각 1~5KB) |
+| **비용** | ~$0.078/쿼리 | **~$0.018/쿼리 (77%↓)** |
+| **속도** | 평균 16.3초 | **평균 12.7초 (22%↑)** |
+| **복잡 쿼리 통과율** | 4/5 | **5/5 (100%)** |
+
+### v1.4 핵심 변경 (Sprint 0~8, 참조)
 
 v1.3 → v1.4는 **구현 검증을 통해 확정된 설계를 공식 문서화**한 버전. Sprint 0~6을 거쳐 자연어 → PDF/이미지 첨부 응답까지의 4-Layer 파이프라인이 E2E로 작동함을 증명.
 
@@ -63,7 +77,21 @@ Dream Agent는 광고대행사 퍼포먼스 마케터를 위한 **4-Layer + Mana
 | **학습 데이터 축적** | 매 레이어 전후 페어를 학습 데이터로 저장 (MVP 이후 활용) | 도메인 특화 fine-tuning 기반 |
 | **Breaking 시 계획서** | 기존 코드 교체는 계획서 → 검증 → 실행 순 | 리스크 관리 |
 
-### 1.3 LangGraph 도입 범위
+### 1.3 LLM 모델 배치 (v1.5, Sprint 9)
+
+레이어별 모델 분기로 비용 77% 절감 + 품질 유지:
+
+| Layer | 모델 | 용도 | 비용/1M input |
+|-------|------|------|--------------|
+| Cognitive | `gpt-5.4-mini` | 의도 분류 + StructuredQuery (복잡 쿼리 대응) | $0.75 |
+| Planning (3계층) | `gpt-5.4-mini` | 팀/Agent/Tool 매핑 + DAG | $0.75 |
+| Execution | `gpt-5.4-mini` | insight_extractor, report_writer 등 | $0.75 |
+| Response | `gpt-5.4-nano` | 포맷팅 + 요약 (단순 태스크) | $0.20 |
+
+> 설정 파일: `backend/app/dream_agent/llm_manager/config.py` LAYER_CONFIGS
+> GPT-5+ 모델은 `max_tokens` 대신 `max_completion_tokens` 사용 (client.py 자동 분기)
+
+### 1.4 LangGraph 도입 범위
 
 | Layer | 구현 방식 | 이유 |
 |-------|----------|------|
@@ -292,28 +320,46 @@ FACTUAL_LOOKUP
 - 실행 전략(병렬/직렬) 결정 → Execution
 - Tool 직접 호출 → Execution
 
-#### 2.3.3 내부 4단계 (v1.3 3-Step → v1.4 4-Step)
+#### 2.3.3 내부 3계층 프롬프트 (v1.5, Sprint 9 확정)
+
+v1.4의 개념 4단계를 **실제 3개의 독립 LLM 호출로 분리** — 각 단계가 관련 정보만 보므로 집중도·정확도 향상.
 
 ```
 StructuredQuery
     │
-    ▼ ⑥ plan_drafter — 큰 계획 (Task 레벨)
-    │   tasks[] → "수집 → 전처리 → 분석 → 보고서" 큰 흐름
+    ▼ Stage 1: team_selector (LLM 호출 1, ~1KB 프롬프트)
+    │   "어느 팀?" — tasks[].id → Team 매핑
+    │   입력: StructuredQuery + 팀 요약 (2~3줄 × 2팀)
+    │   출력: teams_selected: ["analysis_team"]
+    │   프롬프트: planning_stage1_team.yaml
     │
-    ▼ ⑦ team_selector ← v1.4 신규
-    │   Step A: 어느 팀? (sentiment_analysis → analysis_team)
-    │   Step B: 팀 내 어느 Agent? (collection, preprocessing, analysis, ...)
+    ▼ Stage 2: agent_selector (LLM 호출 2, ~3KB 프롬프트)
+    │   "팀 내 어떤 Agent?" — depth 기반 Agent 수 조절
+    │   입력: StructuredQuery + 선택 팀의 Agent 목록만
+    │   출력: agents_selected: ["collection_agent", "preprocessing_agent", "analysis_agent"]
+    │   프롬프트: planning_stage2_agent.yaml
     │
-    ▼ ⑧ todo_builder
-    │   Agent별 Tool 선택 + params + depends_on DAG
+    ▼ Stage 3: todo_builder (LLM 호출 3, ~5KB 프롬프트)
+    │   "Agent의 Tool로 Todo + DAG" — 실제 Plan 생성
+    │   입력: StructuredQuery + 선택 Agent의 Tool 상세만
+    │   출력: todos[] + dag + plan_notes
     │   ★ preprocessing 체인: format_normalizer → text_preprocessor 필수
+    │   프롬프트: planning_stage3_todo.yaml
     │
-    ▼ ⑨ plan_validator
+    ▼ validate_dag (코드 검증, LLM 아님)
     │   구조 검증 (id/tool/params), DAG 순환, 논리 순서
     │
     ▼
 Plan { teams_selected, todos, dag, plan_notes }
 ```
+
+**v1.4 대비 변화**:
+- 단일 13KB 프롬프트 → 3개 분리 (1+3+5 = 9KB 분산, 각 단계 집중)
+- LLM 호출 1→3회 (Planning 실질 시간은 비슷 — 각 호출이 짧음)
+- 복잡 쿼리 통과율 4/5 → **5/5 (100%)** 개선
+- 각 단계 학습 데이터 수집 가능 (3페어/쿼리)
+- 프롬프트 파일: `llm_manager/prompts/planning_stage{1,2,3}_*.yaml`
+- 기존 단일 프롬프트: `planning_legacy.yaml`로 보존 (롤백용)
 
 #### 2.3.4 Plan 출력 포맷
 
@@ -1007,4 +1053,5 @@ HITL 모든 결정 확인        → 패턴 학습으로 자동 추천    → �
 | v1.04 | 2026-04-10 | 도윤 | 논리 검증 전체 7 agent 순서, ToolRegistry 인터페이스 명세, SystemGraphConfig rename |
 | v1.05 | 2026-04-13 | 도윤 | v1.3 최종. Intent 모델 기반 |
 | v1.4 | 2026-04-16 | 도윤 + Sprint 0~6 | **대규모 업데이트 — v2 재설계 공식화**: StructuredQuery 도입, TaskType 17 enum, 3-Level Team/Agent/Tool 계층, AgentPool Eager Init, DAG 기반 병렬 실행 자동 추론, ExecutionStrategy enum 제거, Scheduler 레이어 미도입 결정, Planning 4-Step, Stub Tool mock 처리, 3-Tier 스케일링 전략, 정직성 원칙, 학습 데이터 축적 계획, preprocessing 체인 필수 규칙 (Sprint 6) |
-| **v1.4.1** | **2026-04-16** | **도윤 + Sprint 7~8** | **Sprint 7**: 50 쿼리 E2E 회귀 76% 통과 (layer별 건강도 확인). <br>**Sprint 8**: 각 레이어 폴더에 `{layer}_stage.py` 분리 (builder.py 집약 → 레이어별 독립 관리). 함수명 `*_node` → `*_stage`. LangGraph add_node 문자열 인자("cognitive" 등)는 유지 (대시보드 호환). builder.py 220줄 → 40줄 축약. Breaking change 0. |
+| v1.4.1 | 2026-04-16 | 도윤 + Sprint 7~8 | Sprint 7: 50 쿼리 E2E 회귀 76% 통과. Sprint 8: stage 파일 분리 + builder 축약. |
+| **v1.5** | **2026-04-17** | **도윤 + Sprint 9** | **Sprint 9-1**: LLM 모델 gpt-4o → GPT-5.4 mini/nano 레이어별 분기 (비용 77%↓, 속도 22%↑). 3모델 비교 테스트(gpt-5/5.4-mini/5.4-nano × 단순/복잡 10쿼리) 기반 선정. client.py에 `max_completion_tokens` GPT-5+ 호환 추가. <br>**Sprint 9-2**: Planning 3계층 프롬프트 도입 (단일 13KB → Stage1 팀/Stage2 Agent/Stage3 Todo 분리). 복잡 쿼리 통과율 4/5 → 5/5. 기존 planning.yaml → planning_legacy.yaml 보존. |
