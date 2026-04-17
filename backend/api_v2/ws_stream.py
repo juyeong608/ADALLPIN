@@ -67,16 +67,13 @@ async def _safe_send(websocket: WebSocket, message: dict) -> None:
     await websocket.send_text(text)
 
 
-# 그래프 싱글톤 (서버 프로세스당 1회 compile)
-_graph_instance = None
-
-
-def _get_graph():
-    global _graph_instance
-    if _graph_instance is None:
-        _graph_instance = build_graph()
-        logger.info("ws_stream: 4-layer graph compiled (singleton)")
-    return _graph_instance
+def _get_graph(app=None):
+    """lifespan에서 초기화된 그래프 반환. 없으면 in-memory fallback (테스트용)."""
+    if app and hasattr(app, "state") and hasattr(app.state, "graph"):
+        return app.state.graph
+    # fallback: Sprint 테스트 스크립트 등에서 app 없이 호출 시
+    logger.warning("Graph without checkpointer (fallback)")
+    return build_graph()
 
 
 @router.websocket("/ws/stream")
@@ -110,7 +107,7 @@ async def stream_endpoint(
             msg_type = data.get("type")
 
             if msg_type == "start":
-                await _run_agent(websocket, session_id, user_id, data)
+                await _run_agent(websocket, session_id, user_id, data, app=websocket.app)
                 session_id = f"sess_{uuid.uuid4().hex[:8]}"
             elif msg_type == "ping":
                 await _safe_send(websocket, {"type": "pong", "timestamp": _iso_now()})
@@ -140,6 +137,7 @@ async def _run_agent(
     session_id: str,
     user_id: str,
     data: dict,
+    app=None,
 ) -> None:
     """에이전트 astream 실행 + 레이어 이벤트 송신."""
     message = data.get("message", "")
@@ -166,7 +164,7 @@ async def _run_agent(
     EventBus.register(session_id, lambda evt: _safe_send(websocket, evt))
 
     try:
-        agent = _get_graph()
+        agent = _get_graph(app=app)
         initial_state = {
             "user_input": message,
             "language": language,
