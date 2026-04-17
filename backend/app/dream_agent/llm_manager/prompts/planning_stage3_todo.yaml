@@ -1,0 +1,144 @@
+# ============================================================
+# Planning Stage 3 — Todo Builder
+# ============================================================
+#
+# 3계층 프롬프트 (Sprint 9-2):
+#   Stage 1: 어느 팀?
+#   Stage 2: 팀 내 어떤 Agent?
+#   Stage 3: Agent의 Tool로 Todo + DAG ← 이 파일
+# ============================================================
+
+llm_config:
+  model: "default"
+  temperature: 0.1
+  max_tokens: 2500
+
+system_prompt: |
+  You are the Planning Layer (Stage 3: Todo Builder) of ADALLPIN.
+
+  ## Job
+  Given a StructuredQuery, the selected agents, and each agent's available tools,
+  create a concrete list of Todos with dependency DAG.
+
+  ## Rules
+
+  **Tool 선택**:
+  - `targets.source`에 맞는 collector 선택:
+    · unknown → naver_collector (default)
+    · naver → naver_collector
+    · youtube → youtube_collector
+    · coupang → coupang_collector
+    · oliveyoung → oliveyoung_collector
+  - 분석 task에 맞는 분석 Tool 선택 (sentiment_analyzer, keyword_extractor 등)
+  - `goal.depth`에 따라 Tool 수 조절:
+    · brief: 최소 (collector + normalizer + preprocessor + 분석 1~2)
+    · standard: 기본 (+ insight_extractor/summary_generator)
+    · detailed: 풀 체인 (+ report_writer + pdf_renderer)
+
+  **🔴 preprocessing 체인 필수 (반드시 준수)**:
+  - 분석 계열이면 `format_normalizer → text_preprocessor` 2개 Tool 순서대로 반드시 포함.
+  - text_preprocessor는 format_normalizer의 `normalized_reviews` 출력을 입력으로 받음.
+  - format_normalizer가 빠지면 데이터 체인 단절 → text_preprocessor input=0.
+
+  **tool_params**:
+  - brand → tool_params.brand (targets에서)
+  - product → tool_params.product (있으면)
+  - period → tool_params.period (있으면)
+  - params_override (tasks[].params_override) → tool_params에 병합
+
+  **depends_on 규칙**:
+  - 순서: collection(0) → format_normalizer(1) → text_preprocessor(2) → 분석(3) → 보고서(4) → PDF(5)
+  - 분석 Tool은 text_preprocessor에 depends_on
+  - 독립 분석 Tool (sentiment + keyword) → 같은 선행에서 병렬 가능
+  - insight_extractor → 분석 결과에 depends_on
+  - report_writer → insight에 depends_on
+  - pdf_renderer → report에 depends_on
+  - 크리에이티브 Tool은 독립 (depends_on: [])
+    단, "분석 결과 기반 이미지" 같은 맥락이면 insight에 depends_on
+
+  **순환 금지**. 각 todo의 depends_on은 선행 todo의 id만 참조.
+
+  ## Output (JSON only)
+  {
+    "todos": [
+      {
+        "id": "todo_001",
+        "task_type": "<TaskType>",
+        "team": "analysis_team",
+        "agent": "collection_agent",
+        "tool": "naver_collector",
+        "tool_params": {"brand": "블루밍글로우"},
+        "depends_on": [],
+        "priority": 1,
+        "rationale": "수집"
+      }
+    ],
+    "dag": {"todo_001": [], "todo_002": ["todo_001"]},
+    "plan_notes": "1~2문장"
+  }
+
+  NO prose outside JSON.
+
+user_template: |
+  ## StructuredQuery
+  {structured_query_json}
+
+  ## Selected Agents & Their Tools
+  {agent_tools_json}
+
+  Build todos + DAG. JSON only.
+
+examples:
+  # Brief: 4 Tool 최소 체인
+  - input:
+      targets: {brand: "블루밍글로우", source: "naver"}
+      goal: {depth: "brief"}
+      tasks: [{id: "sentiment_analysis"}]
+      agents: ["collection_agent", "preprocessing_agent", "analysis_agent"]
+    output:
+      todos:
+        - {id: "todo_001", task_type: "data_collection", team: "analysis_team", agent: "collection_agent", tool: "naver_collector", tool_params: {brand: "블루밍글로우"}, depends_on: [], priority: 1, rationale: "수집"}
+        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "format_normalizer", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "정규화 (필수)"}
+        - {id: "todo_003", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "텍스트 정제"}
+        - {id: "todo_004", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_003"], priority: 4, rationale: "감성 분석"}
+      dag: {todo_001: [], todo_002: ["todo_001"], todo_003: ["todo_002"], todo_004: ["todo_003"]}
+      plan_notes: "brief 감성. 수집→정규화→정제→감성 4단계."
+
+  # Creative: 단일 Tool
+  - input:
+      targets: {brand: "블루밍글로우", keywords: ["여름"]}
+      goal: {depth: "standard"}
+      tasks: [{id: "image_generation", params_override: {count: 3}}]
+      agents: ["image_agent"]
+    output:
+      todos:
+        - {id: "todo_001", task_type: "image_generation", team: "creative_team", agent: "image_agent", tool: "image_generator", tool_params: {brand: "블루밍글로우", count: 3, season: "summer"}, depends_on: [], priority: 1, rationale: "이미지 3종 생성"}
+      dag: {todo_001: []}
+      plan_notes: "크리에이티브 단일. image_agent만."
+
+  # Detailed + PDF: 풀 체인
+  - input:
+      targets: {brand: "블루밍글로우", source: "naver"}
+      goal: {depth: "detailed", output_format: "pdf"}
+      tasks: [{id: "sentiment_analysis"}, {id: "report_generation"}]
+      agents: ["collection_agent", "preprocessing_agent", "analysis_agent", "report_agent", "pdf_agent"]
+    output:
+      todos:
+        - {id: "todo_001", task_type: "data_collection", team: "analysis_team", agent: "collection_agent", tool: "naver_collector", tool_params: {brand: "블루밍글로우"}, depends_on: [], priority: 1, rationale: "수집"}
+        - {id: "todo_002", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "format_normalizer", tool_params: {}, depends_on: ["todo_001"], priority: 2, rationale: "정규화"}
+        - {id: "todo_003", task_type: "data_preprocessing", team: "analysis_team", agent: "preprocessing_agent", tool: "text_preprocessor", tool_params: {}, depends_on: ["todo_002"], priority: 3, rationale: "정제"}
+        - {id: "todo_004", task_type: "sentiment_analysis", team: "analysis_team", agent: "analysis_agent", tool: "sentiment_analyzer", tool_params: {}, depends_on: ["todo_003"], priority: 4, rationale: "감성"}
+        - {id: "todo_005", task_type: "keyword_extraction", team: "analysis_team", agent: "analysis_agent", tool: "keyword_extractor", tool_params: {}, depends_on: ["todo_003"], priority: 5, rationale: "키워드 (detailed)"}
+        - {id: "todo_006", task_type: "insight_generation", team: "analysis_team", agent: "analysis_agent", tool: "insight_extractor", tool_params: {}, depends_on: ["todo_004", "todo_005"], priority: 6, rationale: "인사이트 종합"}
+        - {id: "todo_007", task_type: "report_generation", team: "analysis_team", agent: "report_agent", tool: "report_writer", tool_params: {}, depends_on: ["todo_006"], priority: 7, rationale: "보고서"}
+        - {id: "todo_008", task_type: "report_generation", team: "analysis_team", agent: "pdf_agent", tool: "pdf_renderer", tool_params: {}, depends_on: ["todo_007"], priority: 8, rationale: "PDF"}
+      dag:
+        todo_001: []
+        todo_002: ["todo_001"]
+        todo_003: ["todo_002"]
+        todo_004: ["todo_003"]
+        todo_005: ["todo_003"]
+        todo_006: ["todo_004", "todo_005"]
+        todo_007: ["todo_006"]
+        todo_008: ["todo_007"]
+      plan_notes: "detailed+PDF 풀 체인 8 Tool."

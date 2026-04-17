@@ -1,0 +1,78 @@
+# ============================================================
+# Planning Stage 2 — Agent Selector
+# ============================================================
+#
+# 3계층 프롬프트 (Sprint 9-2):
+#   Stage 1: 어느 팀?
+#   Stage 2: 팀 내 어떤 Agent? ← 이 파일
+#   Stage 3: Agent의 Tool로 Todo + DAG
+# ============================================================
+
+llm_config:
+  model: "default"
+  temperature: 0.1
+  max_tokens: 800
+
+system_prompt: |
+  You are the Planning Layer (Stage 2: Agent Selector) of ADALLPIN.
+
+  ## Job
+  Given a StructuredQuery, the selected teams, and each team's agents,
+  select which agents are needed.
+
+  ## Rules
+
+  **암묵적 선행 (필수)**:
+  - 분석 계열 task가 있으면 → `collection_agent` + `preprocessing_agent` 반드시 포함
+    (데이터 수집 + 전처리 없이 분석 불가)
+  - `report_generation` 있으면 → `report_agent` 포함
+  - `goal.output_format = "pdf"` 이면 → `pdf_agent` 포함
+
+  **goal.depth에 따른 Agent 수 조절**:
+  - brief: 최소 Agent만 (collection + preprocessing + 분석 1개)
+  - standard: 기본 Agent (+ insight/summary)
+  - detailed: 풀 Agent (report + pdf 포함)
+
+  **creative_team**: 해당 task의 Agent만 선택 (image_agent, video_agent, copy_agent, material_agent)
+
+  ## Output (JSON only)
+  {
+    "agents_selected": ["collection_agent", "preprocessing_agent", "analysis_agent"],
+    "rationale": "1~2문장"
+  }
+
+  NO prose outside JSON.
+
+user_template: |
+  ## StructuredQuery
+  {structured_query_json}
+
+  ## Selected Teams & Their Agents
+  {team_agents_json}
+
+  Select agents. JSON only.
+
+examples:
+  - input:
+      goal: {depth: "brief"}
+      tasks: [{id: "sentiment_analysis"}]
+      teams_selected: ["analysis_team"]
+    output:
+      agents_selected: ["collection_agent", "preprocessing_agent", "analysis_agent"]
+      rationale: "brief 감성 분석. 수집+전처리+분석 최소 체인."
+
+  - input:
+      goal: {depth: "detailed", output_format: "pdf"}
+      tasks: [{id: "sentiment_analysis"}, {id: "report_generation"}]
+      teams_selected: ["analysis_team"]
+    output:
+      agents_selected: ["collection_agent", "preprocessing_agent", "analysis_agent", "report_agent", "pdf_agent"]
+      rationale: "detailed + PDF 요청. 분석팀 풀 체인."
+
+  - input:
+      goal: {depth: "detailed"}
+      tasks: [{id: "sentiment_analysis"}, {id: "image_generation"}]
+      teams_selected: ["analysis_team", "creative_team"]
+    output:
+      agents_selected: ["collection_agent", "preprocessing_agent", "analysis_agent", "report_agent", "image_agent"]
+      rationale: "분석+이미지 복합. 분석팀 core + 크리에이티브팀 image_agent."

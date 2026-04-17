@@ -1,13 +1,13 @@
 """Planner — StructuredQuery → Plan (Todo[] + DAG)
 
-LLM 기반 Planning (Sprint 2).
-- Team/Agent/Tool 3-level 카탈로그 참조
-- 암묵적 선행(data_collection/preprocessing) 자동 삽입
-- goal.depth에 따른 체인 길이 차등
-- 팀 간 의존성 (분석 → 이미지) 지원
-- Pydantic Plan 모델로 파싱 + DAG 검증
+3계층 프롬프트 (Sprint 9-2):
+  Stage 1: team_selector  — "어느 팀?"
+  Stage 2: agent_selector — "팀 내 어떤 Agent?"
+  Stage 3: todo_builder   — "Agent의 Tool로 Todo + DAG"
 
-Reference: docs/.claude/4layer_system/system_architecture.md
+각 단계 프롬프트가 분리되어 LLM이 관련 정보만 봄 → 집중도 향상.
+
+Reference: docs/.claude/4layer_system/sprint9_hierarchical_plan_260417.md
 """
 
 from __future__ import annotations
@@ -27,12 +27,7 @@ logger = get_logger(__name__)
 
 # Paths
 CATALOG_PATH = Path(__file__).parent / "catalog" / "team_catalog.yaml"
-PROMPT_PATH = (
-    Path(__file__).parent.parent
-    / "llm_manager"
-    / "prompts"
-    / "planning.yaml"
-)
+PROMPTS_DIR = Path(__file__).parent.parent / "llm_manager" / "prompts"
 
 
 # ───────────────────────────────────────────────────────
@@ -61,25 +56,10 @@ class Plan(BaseModel):
 
 
 # ───────────────────────────────────────────────────────
-# Loaders
-# ───────────────────────────────────────────────────────
-
-def load_catalog() -> dict:
-    with open(CATALOG_PATH, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
-
-
-def load_prompt_config() -> dict:
-    with open(PROMPT_PATH, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
-
-
-# ───────────────────────────────────────────────────────
 # DAG validation
 # ───────────────────────────────────────────────────────
 
 def detect_cycle(dag: dict[str, list[str]]) -> str | None:
-    """DAG 순환 감지 (DFS). 순환 있으면 경로 문자열, 없으면 None."""
     WHITE, GRAY, BLACK = 0, 1, 2
     color: dict[str, int] = {k: WHITE for k in dag}
     parent: dict[str, str | None] = {k: None for k in dag}
@@ -88,10 +68,8 @@ def detect_cycle(dag: dict[str, list[str]]) -> str | None:
         color[u] = GRAY
         for v in dag.get(u, []):
             if v not in color:
-                # forward reference to unknown node — treat as dangling, not cycle
                 continue
             if color[v] == GRAY:
-                # cycle found
                 path = [v, u]
                 x = parent[u]
                 while x is not None and x != v:
@@ -117,91 +95,162 @@ def detect_cycle(dag: dict[str, list[str]]) -> str | None:
 
 
 def validate_dag(plan: Plan) -> list[str]:
-    """DAG 유효성 검증. 발견된 이슈 리스트 반환."""
     issues: list[str] = []
     todo_ids = {t.id for t in plan.todos}
-
-    # todo.depends_on이 유효한 todo_id 참조
     for t in plan.todos:
         for dep in t.depends_on:
             if dep not in todo_ids:
                 issues.append(f"todo {t.id} depends on unknown id: {dep}")
-
-    # dag 매핑과 todos.depends_on 일치 (soft check)
     for tid, deps in plan.dag.items():
         if tid not in todo_ids:
             issues.append(f"dag references unknown todo: {tid}")
-
-    # 순환 감지
     cycle = detect_cycle(plan.dag)
     if cycle:
         issues.append(f"cycle detected: {cycle}")
-
     return issues
 
 
 # ───────────────────────────────────────────────────────
-# Main planner
+# Prompt loader
+# ───────────────────────────────────────────────────────
+
+_prompt_cache: dict[str, dict] = {}
+
+
+def _load_stage_prompt(stage_file: str) -> dict:
+    if stage_file not in _prompt_cache:
+        path = PROMPTS_DIR / stage_file
+        with open(path, "r", encoding="utf-8") as f:
+            _prompt_cache[stage_file] = yaml.safe_load(f)
+    return _prompt_cache[stage_file]
+
+
+def _build_prompt(config: dict, template_vars: dict) -> tuple[str, str]:
+    """프롬프트 config에서 system_prompt + user_prompt 구성."""
+    system_prompt = config.get("system_prompt", "")
+
+    # few-shot embed
+    examples = config.get("examples", [])
+    if examples:
+        block = "\n\n## Examples\n"
+        for i, ex in enumerate(examples, 1):
+            block += f"\n### Example {i}\n"
+            block += f"Input:\n{json.dumps(ex.get('input', {}), ensure_ascii=False, indent=2)}\n"
+            block += f"Output:\n{json.dumps(ex.get('output', {}), ensure_ascii=False, indent=2)}\n"
+        system_prompt += block
+
+    user_template = config.get("user_template", "")
+    user_prompt = user_template.format(**template_vars)
+
+    return system_prompt, user_prompt
+
+
+# ───────────────────────────────────────────────────────
+# Catalog helpers
+# ───────────────────────────────────────────────────────
+
+def _load_catalog() -> dict:
+    with open(CATALOG_PATH, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def _get_teams_summary(catalog: dict) -> list[dict]:
+    """팀 요약 리스트 (Stage 1용)."""
+    teams = catalog.get("teams", {}) or {}
+    return [
+        {"name": name, "description": data.get("description", "")}
+        for name, data in teams.items()
+    ]
+
+
+def _get_team_agents(catalog: dict, teams_selected: list[str]) -> dict:
+    """선택 팀의 Agent 목록 (Stage 2용)."""
+    result: dict[str, list[dict]] = {}
+    teams = catalog.get("teams", {}) or {}
+    for team_name in teams_selected:
+        team_data = teams.get(team_name, {})
+        agents = team_data.get("agents", {}) or {}
+        result[team_name] = [
+            {
+                "name": agent_name,
+                "description": agent_data.get("description", ""),
+                "handles_tasks": agent_data.get("handles_tasks", []),
+            }
+            for agent_name, agent_data in agents.items()
+        ]
+    return result
+
+
+def _get_agent_tools(catalog: dict, agents_selected: list[str]) -> dict:
+    """선택 Agent의 Tool 상세 (Stage 3용)."""
+    result: dict[str, dict] = {}
+    teams = catalog.get("teams", {}) or {}
+    for team_data in teams.values():
+        agents = team_data.get("agents", {}) or {}
+        for agent_name, agent_data in agents.items():
+            if agent_name in agents_selected:
+                result[agent_name] = {
+                    "description": agent_data.get("description", ""),
+                    "tools": agent_data.get("tools", []),
+                }
+    return result
+
+
+# ───────────────────────────────────────────────────────
+# Main Planner (3계층)
 # ───────────────────────────────────────────────────────
 
 class Planner:
-    """LLM 기반 Planning — StructuredQuery → Plan"""
+    """3계층 LLM 기반 Planning — StructuredQuery → Plan"""
 
     def __init__(self):
         self.client = get_llm_client("planning")
-        self._prompt_config = load_prompt_config()
-        self._catalog = load_catalog()
+        self._catalog = _load_catalog()
 
     async def plan(
         self,
         structured_query: StructuredQuery,
     ) -> tuple[Plan | None, list[str]]:
-        """
-        Returns:
-            (Plan, issues) — Plan이 None이면 파싱 실패.
-            issues는 DAG 검증 등에서 발견된 문제.
-        """
-        system_prompt = self._prompt_config.get("system_prompt", "")
-        user_template = self._prompt_config.get("user_template", "")
-
-        # Few-shot examples embed (like Sprint 1)
-        examples = self._prompt_config.get("examples", [])
-        if examples:
-            example_block = "\n\n## Examples\n"
-            for i, ex in enumerate(examples, 1):
-                example_block += f"\n### Example {i}\n"
-                example_block += f"StructuredQuery:\n{json.dumps(ex['structured_query'], ensure_ascii=False, indent=2)}\n"
-                example_block += f"Plan:\n{json.dumps(ex['plan'], ensure_ascii=False, indent=2)}\n"
-            system_prompt += example_block
-
-        # Pydantic → dict → JSON (enum을 값으로)
         sq_json = json.dumps(
             structured_query.model_dump(mode="json"),
-            ensure_ascii=False,
-            indent=2,
-        )
-        catalog_json = json.dumps(self._catalog, ensure_ascii=False, indent=2)
-
-        user_prompt = user_template.format(
-            structured_query_json=sq_json,
-            catalog_json=catalog_json,
+            ensure_ascii=False, indent=2,
         )
 
-        try:
-            result = await self.client.generate_json(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-            )
-        except Exception as e:
-            logger.error("planner LLM call failed", error=str(e))
-            return None, [f"LLM call failed: {e}"]
+        # ── Stage 1: 팀 선택 ──
+        teams_selected = await self._select_teams(sq_json)
+        logger.info("planning stage1 done", teams=teams_selected)
 
-        # Pydantic 파싱
-        try:
-            plan = Plan.model_validate(result)
-        except ValidationError as e:
-            logger.error("planner Pydantic parse failed", error=str(e))
-            return None, [f"Pydantic parse error: {e}"]
+        if not teams_selected:
+            return Plan(
+                teams_selected=[],
+                todos=[],
+                dag={},
+                plan_notes="팀 선택 0 — factual_lookup 또는 ambiguity",
+            ), []
+
+        # ── Stage 2: Agent 선택 ──
+        agents_selected = await self._select_agents(sq_json, teams_selected)
+        logger.info("planning stage2 done", agents=agents_selected)
+
+        if not agents_selected:
+            return Plan(
+                teams_selected=teams_selected,
+                todos=[],
+                dag={},
+                plan_notes="Agent 선택 0",
+            ), ["no agents selected"]
+
+        # ── Stage 3: Todo + DAG 생성 ──
+        plan = await self._build_todos(sq_json, agents_selected)
+        if plan is None:
+            return None, ["stage3 todo_builder failed"]
+
+        plan.teams_selected = teams_selected
+        logger.info(
+            "planning stage3 done",
+            teams=plan.teams_selected,
+            todos=len(plan.todos),
+        )
 
         # DAG 검증
         issues = validate_dag(plan)
@@ -209,3 +258,69 @@ class Planner:
             logger.warning("planner DAG issues", issues=issues)
 
         return plan, issues
+
+    # ── Stage 1 ──
+
+    async def _select_teams(self, sq_json: str) -> list[str]:
+        config = _load_stage_prompt("planning_stage1_team.yaml")
+        teams_summary = _get_teams_summary(self._catalog)
+
+        system_prompt, user_prompt = _build_prompt(config, {
+            "structured_query_json": sq_json,
+            "teams_json": json.dumps(teams_summary, ensure_ascii=False, indent=2),
+        })
+
+        try:
+            result = await self.client.generate_json(
+                prompt=user_prompt, system_prompt=system_prompt,
+            )
+            return result.get("teams_selected", []) or []
+        except Exception as e:
+            logger.error("stage1 team_selector failed", error=str(e))
+            return []
+
+    # ── Stage 2 ──
+
+    async def _select_agents(self, sq_json: str, teams_selected: list[str]) -> list[str]:
+        config = _load_stage_prompt("planning_stage2_agent.yaml")
+        team_agents = _get_team_agents(self._catalog, teams_selected)
+
+        system_prompt, user_prompt = _build_prompt(config, {
+            "structured_query_json": sq_json,
+            "team_agents_json": json.dumps(team_agents, ensure_ascii=False, indent=2),
+        })
+
+        try:
+            result = await self.client.generate_json(
+                prompt=user_prompt, system_prompt=system_prompt,
+            )
+            return result.get("agents_selected", []) or []
+        except Exception as e:
+            logger.error("stage2 agent_selector failed", error=str(e))
+            return []
+
+    # ── Stage 3 ──
+
+    async def _build_todos(self, sq_json: str, agents_selected: list[str]) -> Plan | None:
+        config = _load_stage_prompt("planning_stage3_todo.yaml")
+        agent_tools = _get_agent_tools(self._catalog, agents_selected)
+
+        system_prompt, user_prompt = _build_prompt(config, {
+            "structured_query_json": sq_json,
+            "agent_tools_json": json.dumps(agent_tools, ensure_ascii=False, indent=2),
+        })
+
+        try:
+            result = await self.client.generate_json(
+                prompt=user_prompt, system_prompt=system_prompt,
+            )
+        except Exception as e:
+            logger.error("stage3 todo_builder LLM failed", error=str(e))
+            return None
+
+        try:
+            plan = Plan.model_validate(result)
+            return plan
+        except ValidationError as e:
+            logger.error("stage3 todo_builder parse failed", error=str(e))
+            return None
