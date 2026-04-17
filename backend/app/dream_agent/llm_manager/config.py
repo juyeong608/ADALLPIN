@@ -42,22 +42,26 @@ class PromptConfig:
     max_tokens: Optional[int] = None
 
 
-# Layer별 기본 설정
+# Layer별 기본 설정 (Sprint 9: gpt-4o → GPT-5.4 nano/mini 전환)
 LAYER_CONFIGS: dict[str, LLMConfig] = {
     "cognitive": LLMConfig(
+        model="gpt-5.4-mini",       # 의도 분류 + StructuredQuery 생성 (복잡 쿼리 대응 위해 mini)
+        temperature=0.1,
+        max_tokens=2500,
+    ),
+    "planning": LLMConfig(
+        model="gpt-5.4-mini",       # Team/Agent/Tool 매핑 + DAG 생성 (품질 중요)
+        temperature=0.1,
+        max_tokens=2500,
+    ),
+    "execution": LLMConfig(
+        model="gpt-5.4-mini",       # insight_extractor, report_writer 등 LLM 호출
         temperature=0.3,
         max_tokens=2048,
     ),
-    "planning": LLMConfig(
-        temperature=0.5,
-        max_tokens=4096,
-    ),
-    "execution": LLMConfig(
-        temperature=0.2,
-        max_tokens=2048,
-    ),
     "response": LLMConfig(
-        temperature=0.7,
-        max_tokens=4096,
+        model="gpt-5.4-nano",       # 포맷팅 + 요약 (단순 태스크, 최경량)
+        temperature=0.3,
+        max_tokens=1500,
     ),
 }

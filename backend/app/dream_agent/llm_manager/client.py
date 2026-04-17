@@ -90,12 +90,20 @@ class LLMClient:
 
         messages.append({"role": "user", "content": prompt})
 
+        model = kwargs.get("model", self.config.model)
+        max_tok = kwargs.get("max_tokens", self.config.max_tokens)
+
         params: dict[str, Any] = {
-            "model": kwargs.get("model", self.config.model),
+            "model": model,
             "messages": messages,
             "temperature": kwargs.get("temperature", self.config.temperature),
-            "max_tokens": kwargs.get("max_tokens", self.config.max_tokens),
         }
+
+        # GPT-5+ 모델은 max_tokens 대신 max_completion_tokens 사용
+        if model.startswith("gpt-5") or model.startswith("o"):
+            params["max_completion_tokens"] = max_tok
+        else:
+            params["max_tokens"] = max_tok
 
         if response_format:
             params["response_format"] = response_format
