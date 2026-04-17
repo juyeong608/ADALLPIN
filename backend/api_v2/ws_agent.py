@@ -1,6 +1,6 @@
 """WebSocket 스트림 엔드포인트 (Spike).
 
-명세 §2 `/ws/stream` 간소화 버전:
+명세 §2 `/ws/agent` 간소화 버전:
 - user_id 쿼리 받음 (POC: demo 기본값)
 - 클라에서 `{"type":"start","message":"..."}` 수신
 - session_id는 매 실행마다 서버가 생성
@@ -76,7 +76,7 @@ def _get_graph(app=None):
     return build_graph()
 
 
-@router.websocket("/ws/stream")
+@router.websocket("/ws/agent")
 async def stream_endpoint(
     websocket: WebSocket,
     user_id: str = Query("demo"),
@@ -99,7 +99,7 @@ async def stream_endpoint(
         "user_id": user_id,
         "timestamp": _iso_now(),
     })
-    logger.info("ws_stream connected", user_id=user_id, session_id=session_id)
+    logger.info("ws_agent connected", user_id=user_id, session_id=session_id)
 
     try:
         while True:
@@ -112,12 +112,12 @@ async def stream_endpoint(
             elif msg_type == "ping":
                 await _safe_send(websocket, {"type": "pong", "timestamp": _iso_now()})
             else:
-                logger.warning("ws_stream unknown type", type=msg_type, session_id=session_id)
+                logger.warning("ws_agent unknown type", type=msg_type, session_id=session_id)
 
     except WebSocketDisconnect:
-        logger.info("ws_stream disconnected", user_id=user_id)
+        logger.info("ws_agent disconnected", user_id=user_id)
     except Exception as e:
-        logger.exception("ws_stream error", user_id=user_id, session_id=session_id)
+        logger.exception("ws_agent error", user_id=user_id, session_id=session_id)
         try:
             await _safe_send(websocket, {
                 "type": "error",
@@ -153,7 +153,7 @@ async def _run_agent(
         return
 
     logger.info(
-        "ws_stream agent run start",
+        "ws_agent agent run start",
         session_id=session_id,
         user_id=user_id,
         length=len(message),
@@ -224,7 +224,7 @@ async def _run_agent(
                 "execution_results": _json_safe(execution_result),
             },
         })
-        logger.info("ws_stream agent run complete", session_id=session_id)
+        logger.info("ws_agent agent run complete", session_id=session_id)
 
     except Exception as e:
         logger.exception("agent run failed", session_id=session_id)

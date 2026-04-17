@@ -172,7 +172,7 @@
 
     // ─── WebSocket ───
     function connect() {
-      const wsUrl = `ws://${location.host}/ws/stream?user_id=demo`;
+      const wsUrl = `ws://${location.host}/ws/agent?user_id=demo`;
       ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {

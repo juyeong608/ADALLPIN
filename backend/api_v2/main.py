@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from api_v2.middleware import setup_error_handlers
 from api_v2.routes import health_router
-from api_v2.ws_stream import router as ws_stream_router
+from api_v2.ws_agent import router as ws_agent_router
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -75,7 +75,7 @@ def create_app() -> FastAPI:
     setup_error_handlers(app)
 
     app.include_router(health_router)
-    app.include_router(ws_stream_router)
+    app.include_router(ws_agent_router)
 
     # Dashboard 서빙
     dashboard_path = Path(__file__).parent.parent.parent / "dashboard"
