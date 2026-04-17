@@ -8,7 +8,7 @@
   ⑪ runner       (asyncio.gather 병렬 실행)
   ⑫ collector    (상태 전이 + 결과 수집)
 
-Reference: docs/agent_specs/system_architecture_spec_v1.4.md §2.4
+Reference: docs/agent_specs/system_architecture_spec_v1.5.md §2.4
 """
 
 from __future__ import annotations

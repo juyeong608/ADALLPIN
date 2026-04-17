@@ -8,7 +8,7 @@ Cognitive → Planning → Execution → Response, Command hand-off 기반.
 POC: in-memory 실행 (checkpointer 없이). 향후 AsyncPostgresSaver 연결 예정.
 
 Reference:
-- docs/agent_specs/system_architecture_spec_v1.4.md §3
+- docs/agent_specs/system_architecture_spec_v1.5.md §3
 - docs/.claude/4layer_system/system_architecture.md
 """
 

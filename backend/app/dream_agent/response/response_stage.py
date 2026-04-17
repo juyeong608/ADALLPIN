@@ -8,7 +8,7 @@
   ⑬ aggregator (결과 집계 + 요약 dict)
   ⑭ formatter  (LLM 기반 자연어 생성 + 첨부 구성)
 
-Reference: docs/agent_specs/system_architecture_spec_v1.4.md §2.5
+Reference: docs/agent_specs/system_architecture_spec_v1.5.md §2.5
 """
 
 from __future__ import annotations
