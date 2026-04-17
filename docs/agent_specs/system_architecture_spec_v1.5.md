@@ -646,12 +646,12 @@ response  →[Command]→ __end__
 | **Command** | 모든 레이어 간 hand-off | ✅ 전면 사용 |
 | **Send** | Execution 병렬 | ❌ 현재 asyncio.gather (MVP+에서 전환) |
 | **interrupt()** | HITL 중단점 | ❌ MVP+ |
-| **Checkpoint** | 상태 저장 | ❌ POC는 in-memory (MVP+ AsyncPostgresSaver) |
+| **Checkpoint** | 상태 저장 | ✅ AsyncPostgresSaver (PostgreSQL, Sprint 11 연결 완료) |
 
 ### 3.3 설정
 
 ```python
-# POC: in-memory
+# POC: PostgreSQL (Sprint 11 연결 완료)
 graph.compile()
 
 # MVP+: Checkpointer 연결
