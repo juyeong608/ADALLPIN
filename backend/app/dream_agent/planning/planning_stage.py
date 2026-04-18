@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from langgraph.graph import END
-from langgraph.types import Command
+from langgraph.types import Command, interrupt
 
 from app.core.logging import get_logger
 from app.dream_agent.planning.planner import Planner
@@ -59,13 +59,36 @@ async def planning_stage(state: AgentState) -> Command[Any]:
     if plan is None:
         return Command(update={"error": f"Planning failed: {issues}"}, goto=END)
 
+    plan_dict = plan.model_dump(mode="json")
+
     logger.info(
         "planning done",
         teams=plan.teams_selected,
         todos=len(plan.todos),
         issues=len(issues),
     )
+
+    # HITL: Plan 승인 요청 — interrupt()로 Checkpoint 저장 + astream 중단
+    user_decision = interrupt({
+        "type": "plan_review",
+        "plan": plan_dict,
+        "message": f"{len(plan.todos)}개 Todo 실행 계획이 생성되었습니다. 승인하시겠습니까?",
+    })
+
+    # Command(resume=...) 후 여기서 이어서 실행
+    action = user_decision.get("action", "approve") if isinstance(user_decision, dict) else "approve"
+
+    if action == "reject":
+        logger.info("planning rejected by user")
+        return Command(update={"error": "사용자가 계획을 거부했습니다."}, goto=END)
+
+    if action == "modify" and isinstance(user_decision, dict):
+        modified_plan = user_decision.get("value")
+        if modified_plan:
+            plan_dict = modified_plan
+            logger.info("planning modified by user")
+
     return Command(
-        update={"plan": plan.model_dump(mode="json")},
+        update={"plan": plan_dict},
         goto="execution",
     )

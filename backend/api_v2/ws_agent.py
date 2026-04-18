@@ -203,7 +203,85 @@ async def _run_agent(
                 if isinstance(node_output, dict):
                     final_state.update(node_output)
 
-        # v2 최종 응답 추출 (필드명 변경: response_result → response, execution_results → execution_result)
+        # interrupt 감지 — planning_stage에서 interrupt() 호출 시 astream이 여기서 끝남
+        graph_state = await agent.aget_state(config)
+
+        while graph_state.next:
+            # interrupt 발생 — hitl_manager로 사용자 응답 대기
+            from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
+            from app.dream_agent.models import HITLRequestType
+
+            hitl = get_hitl_manager()
+            interrupt_data = graph_state.tasks
+            plan_data = final_state.get("plan", {})
+
+            request = hitl.create_request(
+                session_id=session_id,
+                request_type=HITLRequestType.PLAN_REVIEW,
+                message=f"실행 계획 승인이 필요합니다.",
+                data=plan_data,
+                options=["approve", "modify", "reject"],
+                timeout_sec=300,
+            )
+
+            # 대시보드에 HITL 요청 알림
+            await cb_manager.emit(session_id, {
+                "type": "hitl_request",
+                "session_id": session_id,
+                "timestamp": _iso_now(),
+                "data": {
+                    "request_id": request.request_id,
+                    "message": request.message,
+                    "plan": _json_safe(plan_data),
+                    "options": request.options,
+                },
+            })
+
+            logger.info("ws_agent HITL waiting", session_id=session_id, request_id=request.request_id)
+
+            # 사용자 응답 대기 (ws_hitl에서 submit_response 호출 시 풀림)
+            response = await hitl.wait_for_response(request.request_id, timeout=300)
+
+            if response is None:
+                await _safe_send(websocket, {
+                    "type": "error",
+                    "session_id": session_id,
+                    "timestamp": _iso_now(),
+                    "data": {"code": "HITL_TIMEOUT", "message": "승인 대기 시간 초과 (5분)"},
+                })
+                return
+
+            logger.info("ws_agent HITL response", action=response.action, session_id=session_id)
+
+            # 재개 — Command(resume=...) 로 LangGraph에 응답 전달
+            from langgraph.types import Command as LGCommand
+            resume_value = {"action": response.action, "value": response.value}
+
+            async for chunk in agent.astream(LGCommand(resume=resume_value), config=config):
+                for node_name, node_output in chunk.items():
+                    if node_name == "__end__":
+                        continue
+                    layer = node_name
+                    await _safe_send(websocket, {
+                        "type": "layer_start",
+                        "session_id": session_id,
+                        "timestamp": _iso_now(),
+                        "data": {"layer": layer},
+                    })
+                    safe_output = _json_safe(node_output) if node_output else {}
+                    await _safe_send(websocket, {
+                        "type": "layer_complete",
+                        "session_id": session_id,
+                        "timestamp": _iso_now(),
+                        "data": {"layer": layer, "output": safe_output},
+                    })
+                    if isinstance(node_output, dict):
+                        final_state.update(node_output)
+
+            # 재개 후 다시 interrupt 있는지 확인
+            graph_state = await agent.aget_state(config)
+
+        # 최종 응답 추출
         response_payload = final_state.get("response", {}) if final_state else {}
         execution_result = final_state.get("execution_result", {}) if final_state else {}
         structured_query = final_state.get("structured_query", {}) if final_state else {}
@@ -215,13 +293,10 @@ async def _run_agent(
             "timestamp": _iso_now(),
             "data": {
                 "status": "success",
-                # 기존 대시보드 호환: 최상위 `result`에 ResponsePayload 전달
                 "result": _json_safe(response_payload),
-                # 레이어별 산출물도 함께 전달 (Layer Inspector가 사용)
                 "structured_query": _json_safe(structured_query),
                 "plan": _json_safe(plan),
                 "execution_result": _json_safe(execution_result),
-                # 구버전 호환성 (대시보드가 execution_results 복수형 참조하는 경우)
                 "execution_results": _json_safe(execution_result),
             },
         })
