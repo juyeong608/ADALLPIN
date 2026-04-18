@@ -87,6 +87,24 @@
     /* 보고서 */
     .report-text { font-size: 12px; line-height: 1.6; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
 
+    /* ─── HITL 승인 UI ─── */
+    #hitl-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center; }
+    #hitl-overlay.active { display: flex; }
+    #hitl-modal { background: #1e293b; border: 1px solid #3b82f6; border-radius: 12px; padding: 24px; max-width: 500px; width: 90%; max-height: 80vh; overflow-y: auto; }
+    #hitl-modal h3 { font-size: 16px; color: #93c5fd; margin-bottom: 12px; }
+    #hitl-modal .plan-summary { font-size: 12px; line-height: 1.6; margin-bottom: 16px; max-height: 300px; overflow-y: auto; }
+    #hitl-modal .plan-summary .todo-row { padding: 6px 8px; margin-bottom: 4px; background: #0f172a; border-radius: 4px; display: flex; justify-content: space-between; }
+    #hitl-modal .plan-summary .todo-row .tool { color: #93c5fd; font-weight: 600; }
+    #hitl-modal .plan-summary .todo-row .task { color: #94a3b8; font-size: 11px; }
+    #hitl-buttons { display: flex; gap: 8px; justify-content: center; }
+    #hitl-buttons button { padding: 10px 24px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    #hitl-buttons .approve { background: #22c55e; color: #fff; }
+    #hitl-buttons .approve:hover { background: #16a34a; }
+    #hitl-buttons .reject { background: #ef4444; color: #fff; }
+    #hitl-buttons .reject:hover { background: #dc2626; }
+    #hitl-buttons .modify { background: #eab308; color: #000; }
+    #hitl-buttons .modify:hover { background: #ca8a04; }
+
     /* Raw JSON */
     details { margin-top: 8px; }
     details summary { font-size: 11px; color: #64748b; cursor: pointer; }
@@ -154,6 +172,19 @@
       </div>
     </div>
 
+    <!-- ═══ HITL 승인 모달 ═══ -->
+    <div id="hitl-overlay">
+      <div id="hitl-modal">
+        <h3>📋 실행 계획 승인 요청</h3>
+        <div id="hitl-message"></div>
+        <div id="hitl-plan-summary" class="plan-summary"></div>
+        <div id="hitl-buttons">
+          <button class="approve" onclick="hitlRespond('approve')">✅ 승인</button>
+          <button class="reject" onclick="hitlRespond('reject')">❌ 거부</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ 결과 패널 ═══ -->
     <div id="result-panel">
       <div id="result-header">📊 결과</div>
@@ -166,11 +197,13 @@
   <script>
     const $ = id => document.getElementById(id);
     let ws = null;
+    let wsHitl = null;
     let sessionId = null;
     let layerStartTimes = {};
     let currentTodos = [];
+    let currentHitlRequestId = null;
 
-    // ─── WebSocket ───
+    // ─── WebSocket: /ws/agent (이벤트 수신) ───
     function connect() {
       const wsUrl = `ws://${location.host}/ws/agent?user_id=demo`;
       ws = new WebSocket(wsUrl);
@@ -189,6 +222,21 @@
       ws.onmessage = (evt) => {
         const msg = JSON.parse(evt.data);
         handleEvent(msg);
+      };
+    }
+
+    // ─── WebSocket: /ws/hitl (HITL 명령) ───
+    function connectHitl() {
+      const wsUrl = `ws://${location.host}/ws/hitl?user_id=demo`;
+      wsHitl = new WebSocket(wsUrl);
+
+      wsHitl.onopen = () => console.log("[hitl] connected");
+      wsHitl.onclose = () => setTimeout(connectHitl, 3000);
+      wsHitl.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "hitl_ack") {
+          console.log("[hitl] ack:", msg.data);
+        }
       };
     }
 
@@ -274,6 +322,9 @@
         $("send-btn").disabled = false;
         setLayerStatus("response", "error");
         addChatMessage("bot", `❌ 오류: ${data.message || "알 수 없는 오류"}`);
+
+      } else if (type === "hitl_request") {
+        showHitlModal(data);
 
       } else if (type === "todo_start") {
         // Execution이 아직 pending이면 자동으로 running 전환
@@ -555,8 +606,54 @@
       return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
     }
 
+    // ─── HITL 모달 ───
+    function showHitlModal(data) {
+      currentHitlRequestId = data.request_id;
+      $("hitl-message").textContent = data.message || "실행 계획을 확인해주세요.";
+
+      const plan = data.plan || {};
+      const todos = plan.todos || [];
+      const summaryHtml = todos.map((t, i) =>
+        `<div class="todo-row">
+          <span><strong>${i+1}.</strong> <span class="tool">${esc(t.tool || "?")}</span></span>
+          <span class="task">${esc(t.task || "")}</span>
+        </div>`
+      ).join("");
+      $("hitl-plan-summary").innerHTML = summaryHtml || "<div>Todo 없음</div>";
+
+      $("hitl-overlay").classList.add("active");
+      setLayerStatus("planning", "done");
+      addChatMessage("bot", `📋 ${todos.length}개 작업 계획이 생성되었습니다. 승인해주세요.`);
+    }
+
+    function hitlRespond(action) {
+      if (!wsHitl || wsHitl.readyState !== WebSocket.OPEN) {
+        alert("HITL 연결이 없습니다.");
+        return;
+      }
+
+      wsHitl.send(JSON.stringify({
+        type: "hitl_response",
+        data: {
+          request_id: currentHitlRequestId,
+          action: action,
+        }
+      }));
+
+      $("hitl-overlay").classList.remove("active");
+
+      if (action === "approve") {
+        addChatMessage("user", "✅ 계획 승인");
+      } else if (action === "reject") {
+        addChatMessage("user", "❌ 계획 거부");
+      }
+
+      currentHitlRequestId = null;
+    }
+
     // ─── 시작 ───
     connect();
+    connectHitl();
   </script>
 </body>
 </html>

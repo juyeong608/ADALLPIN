@@ -130,18 +130,97 @@ async def _handle_hitl_response(websocket: WebSocket, data: dict) -> None:
 
 
 async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
-    """todo_modify 처리 — todo_manager 연동 (Step 5에서 실구현)."""
+    """todo_modify 처리 — todo_manager로 Todo 수정 + 결과 반환."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
+    from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
+
+    payload = data.get("data", {})
+    session_id = payload.get("session_id")
+    todo_id = payload.get("todo_id")
+    changes = payload.get("changes", {})
+
+    if not todo_id:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "todo_id는 필수입니다."},
+        })
+        return
+
+    hitl = get_hitl_manager()
+    request = hitl.get_pending_request(session_id) if session_id else None
+    plan = request.data if request else {}
+
+    if not plan:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "수정할 Plan이 없습니다. HITL 대기 중이 아닙니다."},
+        })
+        return
+
+    tm = get_todo_manager()
+    plan = tm.modify_todo(plan, todo_id, changes)
+    issues = tm.validate(plan)
+
+    if request:
+        request.data = plan
+
     await _safe_send(websocket, {
         "type": "hitl_ack",
         "timestamp": _iso_now(),
-        "data": {"message": "todo_modify — Step 5에서 구현 예정"},
+        "data": {
+            "action": "todo_modify",
+            "todo_id": todo_id,
+            "plan": plan,
+            "issues": issues,
+        },
     })
 
 
 async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
-    """todo_delete 처리 — todo_manager 연동 (Step 5에서 실구현)."""
+    """todo_delete 처리 — todo_manager로 Todo 삭제 + 결과 반환."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
+    from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
+
+    payload = data.get("data", {})
+    session_id = payload.get("session_id")
+    todo_id = payload.get("todo_id")
+
+    if not todo_id:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "todo_id는 필수입니다."},
+        })
+        return
+
+    hitl = get_hitl_manager()
+    request = hitl.get_pending_request(session_id) if session_id else None
+    plan = request.data if request else {}
+
+    if not plan:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "삭제할 Plan이 없습니다. HITL 대기 중이 아닙니다."},
+        })
+        return
+
+    tm = get_todo_manager()
+    plan = tm.delete_todo(plan, todo_id)
+    issues = tm.validate(plan)
+
+    if request:
+        request.data = plan
+
     await _safe_send(websocket, {
         "type": "hitl_ack",
         "timestamp": _iso_now(),
-        "data": {"message": "todo_delete — Step 5에서 구현 예정"},
+        "data": {
+            "action": "todo_delete",
+            "todo_id": todo_id,
+            "plan": plan,
+            "issues": issues,
+        },
     })
