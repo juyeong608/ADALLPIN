@@ -271,19 +271,28 @@ async def _run_agent(
             # 재개 — Command(resume=...) 로 LangGraph에 응답 전달
             from langgraph.types import Command as LGCommand
             resume_value = {"action": response.action, "value": response.value}
-            is_rejected = response.action == "reject"
+
+            # 거부 시: 즉시 complete 전송 + astream은 조용히 소비 후 종료
+            if response.action == "reject":
+                await _safe_send(websocket, {
+                    "type": "complete",
+                    "session_id": session_id,
+                    "timestamp": _iso_now(),
+                    "data": {
+                        "status": "rejected",
+                        "result": {"text": "실행 계획이 거부되었습니다.", "format": "text"},
+                    },
+                })
+                # Checkpoint 정리를 위해 resume 실행 (이벤트 안 보냄)
+                async for chunk in agent.astream(LGCommand(resume=resume_value), config=config):
+                    pass
+                logger.info("ws_agent rejected + cleaned up", session_id=session_id)
+                return
 
             async for chunk in agent.astream(LGCommand(resume=resume_value), config=config):
                 for node_name, node_output in chunk.items():
                     if node_name == "__end__":
                         continue
-
-                    # 거부 시 resume은 planning→END로 가므로 layer 이벤트 불필요
-                    if is_rejected:
-                        if isinstance(node_output, dict):
-                            final_state.update(node_output)
-                        continue
-
                     layer = node_name
                     await _safe_send(websocket, {
                         "type": "layer_start",

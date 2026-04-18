@@ -341,11 +341,18 @@
 
       } else if (type === "complete") {
         resetSendButton();
+
+        // 거부 시: 채팅 메시지만, 결과 패널은 안 건드림
+        if (data.status === "rejected") {
+          const rejectText = (data.result || {}).text || "실행 계획이 거부되었습니다.";
+          addChatMessage("bot", rejectText);
+          return;
+        }
+
         const result = data.result || {};
         const execResults = data.execution_result || data.execution_results || {};
         renderResult(result, execResults);
 
-        // 채팅에 봇 응답 추가
         const text = result.text || "작업이 완료되었습니다.";
         const atts = result.attachments || [];
         addChatMessage("bot", text, atts);
