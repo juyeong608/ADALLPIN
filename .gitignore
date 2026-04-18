@@ -92,6 +92,7 @@ temp/
 
 # Documentation
 docs/_build/
+backend/_scratch/
 site/
 
 # Secrets
