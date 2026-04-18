@@ -212,13 +212,28 @@ async def _run_agent(
             from app.dream_agent.models import HITLRequestType
 
             hitl = get_hitl_manager()
-            interrupt_data = graph_state.tasks
-            plan_data = final_state.get("plan", {})
 
+            # interrupt 데이터에서 plan 추출 (planning_stage의 interrupt payload)
+            plan_data = {}
+            logger.info("ws_agent interrupt detected", next=graph_state.next, tasks_count=len(graph_state.tasks))
+            if graph_state.tasks:
+                for task in graph_state.tasks:
+                    logger.info("ws_agent task", name=getattr(task, "name", "?"), has_interrupts=bool(hasattr(task, "interrupts") and task.interrupts))
+                    if hasattr(task, "interrupts") and task.interrupts:
+                        intr_value = task.interrupts[0].value
+                        if isinstance(intr_value, dict):
+                            plan_data = intr_value.get("plan", {})
+                            logger.info("ws_agent plan from interrupt", todos_count=len(plan_data.get("todos", [])))
+                            break
+            if not plan_data:
+                plan_data = final_state.get("plan", {})
+                logger.info("ws_agent plan from final_state", todos_count=len(plan_data.get("todos", [])))
+
+            todo_count = len(plan_data.get("todos", []))
             request = hitl.create_request(
                 session_id=session_id,
                 request_type=HITLRequestType.PLAN_REVIEW,
-                message=f"실행 계획 승인이 필요합니다.",
+                message=f"{todo_count}개 Todo 실행 계획이 생성되었습니다. 승인하시겠습니까?",
                 data=plan_data,
                 options=["approve", "modify", "reject"],
                 timeout_sec=300,
