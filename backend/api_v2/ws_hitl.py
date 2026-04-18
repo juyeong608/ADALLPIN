@@ -74,6 +74,12 @@ async def hitl_endpoint(
             elif msg_type == "todo_delete":
                 await _handle_todo_delete(websocket, data)
 
+            elif msg_type == "pause":
+                await _handle_pause(websocket, data)
+
+            elif msg_type == "resume":
+                await _handle_resume(websocket, data)
+
             elif msg_type == "ping":
                 await _safe_send(websocket, {"type": "pong", "timestamp": _iso_now()})
 
@@ -223,4 +229,38 @@ async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
             "plan": plan,
             "issues": issues,
         },
+    })
+
+
+async def _handle_pause(websocket: WebSocket, data: dict) -> None:
+    """pause 처리 — pause_controller로 일시중단 요청."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
+
+    payload = data.get("data", {})
+    session_id = payload.get("session_id", "")
+
+    pc = get_pause_controller()
+    success = pc.pause(session_id, reason="user_request")
+
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {"action": "pause", "session_id": session_id, "accepted": success},
+    })
+
+
+async def _handle_resume(websocket: WebSocket, data: dict) -> None:
+    """resume 처리 — pause_controller로 재개."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
+
+    payload = data.get("data", {})
+    session_id = payload.get("session_id", "")
+
+    pc = get_pause_controller()
+    success = pc.resume(session_id)
+
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {"action": "resume", "session_id": session_id, "accepted": success},
     })

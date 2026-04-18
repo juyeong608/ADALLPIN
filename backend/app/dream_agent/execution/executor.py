@@ -325,6 +325,36 @@ class Executor:
                 "duration_ms": round((phase_end - phase_start) * 1000, 1),
             })
 
+            # pause 체크 — Phase 완료 후 사용자 일시중단 요청 확인
+            try:
+                from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
+                pc = get_pause_controller()
+                if pc.is_paused(session_id):
+                    logger.info("executor paused by user", session_id=session_id, phase=phase_idx)
+                    if cb_manager:
+                        await cb_manager.emit(session_id, {
+                            "type": "paused",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                            "data": {
+                                "completed": completed_count,
+                                "total": total_todos,
+                                "phase": phase_idx,
+                            },
+                        })
+                    # pause 해제될 때까지 대기
+                    while pc.is_paused(session_id):
+                        await asyncio.sleep(0.5)
+                    logger.info("executor resumed", session_id=session_id)
+                    if cb_manager:
+                        await cb_manager.emit(session_id, {
+                            "type": "resumed",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                        })
+            except ImportError:
+                pass
+
             # halt
             for r in results:
                 if r.status == TodoStatus.FAILED:

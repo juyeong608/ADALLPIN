@@ -80,7 +80,10 @@ async def planning_stage(state: AgentState) -> Command[Any]:
 
     if action == "reject":
         logger.info("planning rejected by user")
-        return Command(update={"error": "사용자가 계획을 거부했습니다."}, goto=END)
+        return Command(
+            update={"response": {"text": "실행 계획이 거부되었습니다.", "format": "text"}},
+            goto=END,
+        )
 
     if action == "modify" and isinstance(user_decision, dict):
         modified_plan = user_decision.get("value")
