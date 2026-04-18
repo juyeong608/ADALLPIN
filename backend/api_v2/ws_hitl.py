@@ -1,0 +1,147 @@
+"""WebSocket HITL 엔드포인트.
+
+/ws/hitl — 사용자의 HITL 응답(approve/reject/modify)을 수신하는 채널.
+/ws/agent와 분리: agent는 이벤트 발송, hitl은 사용자 명령 수신.
+
+메시지 타입:
+  수신 (브라우저 → 서버):
+    - hitl_response: Plan 승인/거부/수정 응답
+    - todo_modify:   HITL 대기 중 Todo 수정
+    - todo_delete:   HITL 대기 중 Todo 삭제
+    - ping:          keepalive
+
+  발신 (서버 → 브라우저):
+    - connected:     연결 확인
+    - hitl_ack:      응답 처리 확인
+    - error:         에러
+    - pong:          keepalive 응답
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+
+from app.core.logging import get_logger
+
+router = APIRouter()
+logger = get_logger(__name__)
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+async def _safe_send(websocket: WebSocket, message: dict[str, Any]) -> None:
+    text = json.dumps(message, ensure_ascii=False, default=str)
+    await websocket.send_text(text)
+
+
+@router.websocket("/ws/hitl")
+async def hitl_endpoint(
+    websocket: WebSocket,
+    user_id: str = Query("demo"),
+) -> None:
+    """HITL 명령 채널.
+
+    사용자가 Plan 승인/거부/수정 등 HITL 응답을 보내는 전용 WebSocket.
+    hitl_manager.submit_response()를 호출해서 ws_agent의 대기를 해제.
+    """
+    await websocket.accept()
+
+    await _safe_send(websocket, {
+        "type": "connected",
+        "channel": "hitl",
+        "user_id": user_id,
+        "timestamp": _iso_now(),
+    })
+    logger.info("ws_hitl connected", user_id=user_id)
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            msg_type = data.get("type")
+
+            if msg_type == "hitl_response":
+                await _handle_hitl_response(websocket, data)
+
+            elif msg_type == "todo_modify":
+                await _handle_todo_modify(websocket, data)
+
+            elif msg_type == "todo_delete":
+                await _handle_todo_delete(websocket, data)
+
+            elif msg_type == "ping":
+                await _safe_send(websocket, {"type": "pong", "timestamp": _iso_now()})
+
+            else:
+                logger.warning("ws_hitl unknown type", type=msg_type)
+
+    except WebSocketDisconnect:
+        logger.info("ws_hitl disconnected", user_id=user_id)
+    except Exception as e:
+        logger.exception("ws_hitl error", error=str(e))
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": str(e)},
+        })
+
+
+async def _handle_hitl_response(websocket: WebSocket, data: dict) -> None:
+    """hitl_response 처리 — hitl_manager.submit_response() 호출."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
+
+    payload = data.get("data", {})
+    request_id = payload.get("request_id")
+    action = payload.get("action")  # "approve" / "reject" / "modify"
+    value = payload.get("value")
+    comment = payload.get("comment")
+
+    if not request_id or not action:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "request_id와 action은 필수입니다."},
+        })
+        return
+
+    hitl = get_hitl_manager()
+    success = hitl.submit_response(
+        request_id=request_id,
+        action=action,
+        value=value,
+        comment=comment,
+    )
+
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {
+            "request_id": request_id,
+            "action": action,
+            "accepted": success,
+        },
+    })
+    logger.info("ws_hitl response submitted", request_id=request_id, action=action)
+
+
+async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
+    """todo_modify 처리 — todo_manager 연동 (Step 5에서 실구현)."""
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {"message": "todo_modify — Step 5에서 구현 예정"},
+    })
+
+
+async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
+    """todo_delete 처리 — todo_manager 연동 (Step 5에서 실구현)."""
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {"message": "todo_delete — Step 5에서 구현 예정"},
+    })
