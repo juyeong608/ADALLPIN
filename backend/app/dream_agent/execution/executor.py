@@ -236,11 +236,12 @@ class Executor:
 
         session_id = context.session_id
 
-        # EventBus import (순환 방지 위해 런타임)
+        # CallbackManager import (순환 방지 위해 런타임)
         try:
-            from api_v2.event_bus import EventBus
+            from app.dream_agent.workflow_managers.callback_manager import get_callback_manager
+            cb_manager = get_callback_manager()
         except ImportError:
-            EventBus = None
+            cb_manager = None
 
         result = ExecutionResult(plan_id=context.plan_id)
         phases = build_phases(plan)
@@ -256,9 +257,9 @@ class Executor:
             todos_in_phase = [todo_by_id[tid] for tid in phase]
 
             # todo_start 이벤트 (Phase 내 모든 Todo)
-            if EventBus:
+            if cb_manager:
                 for t in todos_in_phase:
-                    await EventBus.emit(session_id, {
+                    await cb_manager.emit(session_id, {
                         "type": "todo_start",
                         "session_id": session_id,
                         "timestamp": _iso_now(),
@@ -282,12 +283,12 @@ class Executor:
                 completed_count += 1
 
                 # todo_complete 이벤트
-                if EventBus:
+                if cb_manager:
                     summary = _generate_summary(
                         r.tool or "", r.data if isinstance(r.data, dict) else {},
                         r.is_mock, r.status.value,
                     )
-                    await EventBus.emit(session_id, {
+                    await cb_manager.emit(session_id, {
                         "type": "todo_complete",
                         "session_id": session_id,
                         "timestamp": _iso_now(),
@@ -302,9 +303,9 @@ class Executor:
                     })
 
             # progress 이벤트
-            if EventBus:
+            if cb_manager:
                 pct = round(completed_count / total_todos * 100, 1) if total_todos else 0
-                await EventBus.emit(session_id, {
+                await cb_manager.emit(session_id, {
                     "type": "progress",
                     "session_id": session_id,
                     "timestamp": _iso_now(),

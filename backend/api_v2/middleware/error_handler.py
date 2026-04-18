@@ -26,6 +26,9 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable,
     ) -> Response:
+        if request.scope.get("type") == "websocket":
+            return await call_next(request)
+
         try:
             response = await call_next(request)
             return response

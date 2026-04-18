@@ -159,9 +159,10 @@ async def _run_agent(
         length=len(message),
     )
 
-    # EventBus 등록 — Executor 내부에서 todo_start/complete/progress 이벤트 수신
-    from api_v2.event_bus import EventBus
-    EventBus.register(session_id, lambda evt: _safe_send(websocket, evt))
+    # CallbackManager 등록 — Executor 내부에서 todo_start/complete/progress 이벤트 수신
+    from app.dream_agent.workflow_managers.callback_manager import get_callback_manager
+    cb_manager = get_callback_manager()
+    cb_manager.register(session_id, lambda evt: _safe_send(websocket, evt))
 
     try:
         agent = _get_graph(app=app)
@@ -238,4 +239,4 @@ async def _run_agent(
             },
         })
     finally:
-        EventBus.unregister(session_id)
+        cb_manager.unregister(session_id)
