@@ -210,6 +210,7 @@
     let currentHitlRequestId = null;
     let hitlTimer = null;
     let agentRunning = false;
+    let pauseRequestId = null;  // Execution pause 시 request_id (재개/취소에 사용)
 
     // ─── WebSocket: /ws/agent (이벤트 수신) ───
     function connect() {
@@ -279,8 +280,28 @@
       }
     }
 
+    function requestResume() {
+      if (!wsHitl || wsHitl.readyState !== WebSocket.OPEN) {
+        addChatMessage("bot", "⚠️ HITL 연결이 끊겼습니다. 잠시 후 다시 시도해주세요.");
+        return;
+      }
+      if (!pauseRequestId) {
+        addChatMessage("bot", "⚠️ 재개할 일시중단 요청이 없습니다.");
+        return;
+      }
+      // ws_agent가 wait_for_response로 대기 중 → hitl_response로 해제
+      wsHitl.send(JSON.stringify({
+        type: "hitl_response",
+        data: { request_id: pauseRequestId, action: "resume" },
+      }));
+      addChatMessage("user", "▶ 재개 요청");
+      $("send-btn").disabled = true;
+      $("send-btn").textContent = "재개 중...";
+    }
+
     function resetSendButton() {
       agentRunning = false;
+      pauseRequestId = null;
       const btn = $("send-btn");
       btn.textContent = "전송";
       btn.className = "";
@@ -390,6 +411,46 @@
       } else if (type === "progress") {
         // Phase 2용
         updateProgress(data.completed, data.total);
+
+      } else if (type === "paused") {
+        // Execution 중 일시중단 감지
+        pauseRequestId = data.request_id;
+        const completed = (data.completed || []).length;
+        const total = data.total || 0;
+
+        // Execution layer → waiting (노란)
+        setLayerStatus("execution", "waiting");
+
+        // 버튼 → "▶ 재개"
+        const btn = $("send-btn");
+        btn.textContent = "▶ 재개";
+        btn.className = "";
+        btn.disabled = false;
+        btn.onclick = requestResume;
+
+        // Todo 상태 / 채팅 메시지
+        $("todo-stats").textContent = `⏸ ${completed}/${total} 일시중단`;
+        addChatMessage("bot", `⏸ ${completed}/${total} 완료 시점에서 일시중단되었습니다.`);
+
+      } else if (type === "resumed") {
+        // 재개됨
+        const action = data.action || "resume";
+        if (action === "cancel") {
+          setLayerStatus("execution", "error");
+          addChatMessage("bot", "❌ 실행이 취소되었습니다.");
+          resetSendButton();
+        } else {
+          // Execution 다시 running
+          setLayerStatus("execution", "running");
+          addChatMessage("bot", "▶ 실행을 재개합니다.");
+          // 버튼 → "⏸ 일시중단" 복귀 (여전히 실행 중)
+          const btn = $("send-btn");
+          btn.textContent = "⏸ 일시중단";
+          btn.className = "pausing";
+          btn.disabled = false;
+          btn.onclick = requestPause;
+          pauseRequestId = null;
+        }
       }
     }
 
