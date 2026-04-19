@@ -4,18 +4,44 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | **검증 완료** (POC E2E 통과, Sprint 0~9) |
-| 버전 | **v1.5** |
-| 최종 수정일 | 2026-04-17 |
-| 이전 버전 | v1.4.1 (2026-04-16) |
+| 진행상태 | **검증 완료** (POC E2E + HITL PM 구조, Sprint 0~12) |
+| 버전 | **v1.6** |
+| 최종 수정일 | 2026-04-19 |
+| 이전 버전 | v1.5 (2026-04-17) |
 
 ---
 
-## 0. v1.5 요약 (What's New)
+## 0. v1.6 요약 (What's New)
+
+v1.5 → v1.6은 **Sprint 10~12의 Checkpointer 연결 + HITL PM 구조 확정**을 반영하고, **Sprint 13~15 로드맵**을 공식화.
+
+### v1.6 핵심 변경 (Sprint 10~12)
+
+| 영역 | v1.5 | v1.6 |
+|---|---|---|
+| **Checkpointer** | 미연결 (POC) | **AsyncPostgresSaver 연결 완료** (Sprint 11) |
+| **HITL Manager** | 스텁 | **PM/HITL Layer로 승격** (Sprint 12) — Plan 승인, Execution Pause/Resume, Todo 수정/삭제, Cascade 무효화 |
+| **Execution 구조** | execute_plan 단일 호출 | **`hitl.should_continue()` + `executor.execute_phase()` 루프** (LangGraph 노드 재실행에 안전) |
+| **Progress 영속화** | 없음 | **`AgentState.execution_progress` + Checkpoint** — 서버 재시작 시 복구 |
+| **interrupt() 분기** | plan_review 단일 | **`plan_review` / `execution_pause`** 2종 (자동 승인 우회 포함) |
+| **Cascade 무효화** | 없음 | **`todo_manager.calculate_cascade()`** — Todo 수정 시 downstream BFS 무효화 |
+| **WebSocket 이중화** | `/ws/stream` 단일 | **`/ws/agent` (이벤트) + `/ws/hitl` (제어 명령)** |
+
+### v1.6 로드맵 추가 (Sprint 13~15 계획)
+
+| 항목 | 범위 | 예상 |
+|---|---|---|
+| Sprint 13 | **Session/Thread 재설계** — `user_id`/`conversation_id`/`turn_id` 분리, `thread_id = f"{conv}_{turn}"`, `conversation_history` 슬롯 | ~6h |
+| Sprint 14 | **HITL 고도화** — A1 자연어 Todo 수정(plan_editor LLM), A2 부분 재시작, A3 `requires_approval` Tool, A4 복합 쿼리 재계획 | ~13h |
+| Sprint 15 | **Memory (채팅 저장/불러오기)** — `conversations`/`turns` 테이블, MemoryManager, Cognitive context 주입, 대화 목록 UI | ~15h |
+
+> Feedback/Learning Manager는 본 로드맵 범위 밖 (POC+ 추후 검토).
+
+### v1.5 핵심 변경 (Sprint 9, 참조)
 
 v1.4.1 → v1.5는 **Sprint 9의 모델 전환 + 3계층 프롬프트 도입**을 반영.
 
-### v1.5 핵심 변경 (Sprint 9)
+#### v1.5 변경 표 (Sprint 9)
 
 | 영역 | v1.4.1 | v1.5 |
 |---|---|---|
@@ -641,22 +667,39 @@ response  →[Command]→ __end__
 
 ### 3.2 LangGraph Primitives
 
-| Primitive | 사용처 | v1.4 상태 |
+| Primitive | 사용처 | v1.6 상태 |
 |-----------|--------|-----------|
 | **Command** | 모든 레이어 간 hand-off | ✅ 전면 사용 |
 | **Send** | Execution 병렬 | ❌ 현재 asyncio.gather (MVP+에서 전환) |
-| **interrupt()** | HITL 중단점 | ❌ MVP+ |
-| **Checkpoint** | 상태 저장 | ✅ AsyncPostgresSaver (PostgreSQL, Sprint 11 연결 완료) |
+| **interrupt()** | HITL 중단점 (Plan 승인, Execution Pause) | ✅ Sprint 12 완료 — `plan_review`/`execution_pause` 분기 |
+| **Checkpoint** | 상태 저장 + interrupt resume | ✅ AsyncPostgresSaver 연결 (Sprint 11) — `thread_id` per query |
 
 ### 3.3 설정
 
 ```python
-# POC: PostgreSQL (Sprint 11 연결 완료)
-graph.compile()
+# Sprint 11 이후: AsyncPostgresSaver 연결
+checkpointer = await AsyncPostgresSaver.from_conn_string(POSTGRES_DSN)
+agent = builder.compile(checkpointer=checkpointer)
 
-# MVP+: Checkpointer 연결
-checkpointer = AsyncPostgresSaver(...)
-graph.compile(checkpointer=checkpointer)
+# 호출 시 thread_id (현재는 session_id, Sprint 13에서 conversation_id_turn_id로 분리)
+config = {"configurable": {"thread_id": session_id}}
+async for chunk in agent.astream(initial_state, config=config):
+    ...
+```
+
+**interrupt resume 흐름**:
+```python
+# 1) Plan 승인 모달
+async for chunk in agent.astream(initial_state, config=config):
+    if "__interrupt__" in chunk:
+        # ws_agent → 대시보드 모달
+        graph_state = await agent.aget_state(config)
+        intr_type = graph_state.tasks[0].interrupts[0].value.get("type")
+        # plan_review | execution_pause 분기
+
+# 2) 사용자 응답 후 resume
+async for chunk in agent.astream(LGCommand(resume={"action": "approve"}), config=config):
+    ...
 ```
 
 ### 3.4 Scheduler 레이어 미도입 결정 (v1.4)
@@ -681,21 +724,72 @@ Planning과 Execution 사이에 **Scheduler 레이어**를 추가 검토했으�
 
 Manager는 **4-Layer에 직교하는 횡단 관심사**를 담당. v1.4 현재 대부분 스텁 — **POC 범위 외, MVP+ 본격 구현**.
 
-### 4.2 Manager 목록
+### 4.2 Manager 목록 (v1.6 갱신)
 
-| Manager | 역할 | v1.4 상태 |
+| Manager | 역할 | v1.6 상태 |
 |---------|------|-----------|
-| HITL Manager | 중단/재개, 승인, 수정 요청, Pause | 스텁 |
-| Todo Manager | Todo 상태 전이, HITL 중 수정/삭제 | 스텁 |
-| Memory Manager | 세션 메모리, 장기 기억, 멀티턴 상속 | 스텁 |
-| Callback Manager | WebSocket 이벤트, 진행률 알림 | **부분 구현** (api_v2/ws_stream) |
-| Session Manager | 세션 CRUD, 대화 이력 | 스텁 |
-| Learning Manager | `(raw, structured_query)` 페어 로깅 | **MVP 도입 대상** |
-| Feedback Manager | 사용자 피드백, 품질 평가 | 스텁 |
+| **HITL Manager** | **PM/HITL Layer** — Plan 승인, Execution Pause/Resume, Todo 수정/삭제/추가, Cascade 무효화, Phase 통제 | ✅ **Sprint 12 완료** |
+| **Todo Manager** | Todo 상태 전이, DAG cascade 계산, Phase 빌드 | ✅ **Sprint 12 완료** (`calculate_cascade`, `_build_phases_from_plan`) |
+| **Callback Manager** | WebSocket 이벤트, 진행률 알림 | ✅ 구현 (api_v2/ws_agent + ws_hitl) |
+| Memory Manager | 대화 저장/불러오기 (conversations/turns), Cognitive context 주입 | ⏳ **Sprint 15 예정** (~15h) |
+| Session Manager | 세션 CRUD, 대화 이력 | (Memory Manager로 흡수 — Sprint 13/15) |
+| Learning Manager | `(raw, structured_query)` 페어 로깅 | 보류 (POC 범위 외) |
+| Feedback Manager | 사용자 피드백, 품질 평가 | 보류 (POC 범위 외) |
 
-### 4.3 HITL / Todo / Memory / Callback 상세
+### 4.3 HITL Manager — PM/HITL Layer 상세 (v1.6 신규)
 
-v1.3 §4.3~4.7 내용 유지. 본 spec에서는 생략 (v1.3 참조).
+Sprint 12 확정 — hitl_manager가 Execution을 **지시(PM)**, Executor는 **단순 실행자**로 분리.
+
+#### 4.3.1 책임 분리
+
+| 책임 | 담당 |
+|---|---|
+| Plan을 Phase로 분해 | hitl_manager (`_build_phases_from_plan`) |
+| 다음 Phase 진행 여부 결정 | hitl_manager (`should_continue`) |
+| Phase 단위 실행 | executor (`execute_phase`) |
+| 결과 누적 (`completed_todos`) | hitl_manager (`report_phase_complete`) |
+| Pause/Resume 신호 | hitl_manager (싱글톤, ws_hitl이 호출) |
+| Todo 수정/삭제/추가 + cascade | hitl_manager (`handle_todo_edit/delete/add`) |
+| 최종 ExecutionResult 조립 | hitl_manager (`get_execution_result`) |
+
+#### 4.3.2 ExecutionProgress (Checkpoint 영속화)
+
+```python
+@dataclass
+class ExecutionProgress:
+    session_id: str
+    plan: dict                            # 원본 또는 수정된 Plan
+    phases: list[list[str]]              # [[t1], [t2,t3], [t4]]
+    current_phase: int = 0
+    completed_todos: dict[str, dict]     # todo_id → result
+    status: str = "running"              # running | paused | cancelled
+    paused_at_phase: Optional[int] = None
+```
+
+→ `AgentState.execution_progress`로 직렬화되어 Checkpoint에 저장. 서버 재시작 시 `restore_progress()`로 복원.
+
+#### 4.3.3 Cascade 무효화
+
+Todo 수정/삭제 시 downstream BFS로 영향받는 Todo 식별:
+
+```python
+@dataclass
+class CascadeResult:
+    invalidated_todos: list[str]    # 결과 폐기 대상
+    preserved_todos: list[str]      # 유지 대상
+    restart_from: str               # 재실행 시작점
+```
+
+Plan 수정 → cascade 계산 → `completed_todos`에서 `invalidated` 제거 → phases 재구성 → 사용자 승인 → 재개.
+
+#### 4.3.4 interrupt 분기
+
+| `intr_type` | 발생 시점 | UI 동작 |
+|---|---|---|
+| `plan_review` | Planning 종료 후 | 승인/거부 모달 (Plan 표시) |
+| `execution_pause` | Phase 사이 (사용자 Pause 요청 시) | 재개/취소 모달 (Todo 수정 가능) |
+
+**자동 우회**: 사용자가 cognitive/planning 중 pause 누르면 `plan_review`는 자동 approve → 다음 Phase 직전 `execution_pause`로 멈춤.
 
 ### 4.4 Manager 공통 패턴
 
@@ -707,6 +801,15 @@ class BaseManager:
 ```
 
 ManagerRegistry로 의존성 기반 초기화 순서 관리.
+
+### 4.5 WebSocket 이중 채널 (v1.6)
+
+| 채널 | 방향 | 용도 |
+|---|---|---|
+| `/ws/agent` | Server → Client (주) | layer events, interrupt 알림, complete |
+| `/ws/hitl` | 양방향 | hitl_response (approve/reject), pause/resume, todo_edit/delete/add, todo_edit_nl (Sprint 14 예정) |
+
+> 단일 채널로 합치지 않은 이유: 이벤트 스트림과 사용자 명령의 backpressure/생명주기 분리. Pause 중에도 명령은 계속 받기 위함.
 
 ---
 
@@ -720,14 +823,20 @@ ManagerRegistry로 의존성 기반 초기화 순서 관리.
 | Layer I/O (StructuredQuery 등) | Pydantic BaseModel | 런타임 검증, 직렬화 |
 | 도메인 모델 (Plan, TodoResult 등) | Pydantic BaseModel | 검증, 불변성, 직렬화 |
 
-### 5.2 AgentState (v1.4)
+### 5.2 AgentState (v1.6)
 
 ```python
 class AgentState(TypedDict, total=False):
-    # 입력
+    # 입력 (v1.6 — Sprint 13에서 conversation_id/turn_id로 분리 예정)
     user_input: str
     language: str
-    session_id: str
+    session_id: str                     # = turn_id alias (Sprint 13에서 deprecated)
+
+    # ── Sprint 13 예정 (Session/Thread 재설계) ──
+    # user_id: str                      # 사용자 식별
+    # conversation_id: str              # 대화 단위 (UI 채팅방 1개)
+    # turn_id: str                      # 쿼리 단위 (대화 안의 1턴)
+    # conversation_history: list[dict]  # Cognitive 주입용 최근 N턴 요약
 
     # Cognitive 산출
     structured_query: dict              # StructuredQuery.model_dump()
@@ -737,6 +846,7 @@ class AgentState(TypedDict, total=False):
 
     # Execution 산출
     execution_result: dict              # ExecutionResult.model_dump()
+    execution_progress: dict            # ✅ Sprint 12 신규 — ExecutionProgress (Pause/Resume용)
 
     # Response 산출
     response: dict                      # ResponsePayload.model_dump()
@@ -746,6 +856,22 @@ class AgentState(TypedDict, total=False):
     trace: list[dict]
     hitl_pending: dict | None
 ```
+
+#### 5.2.1 execution_progress 구조 (Sprint 12 신규)
+
+```python
+{
+    "session_id": "sess_xxx",
+    "plan": {...},                      # 현재 유효한 Plan (수정 반영)
+    "phases": [["t1"], ["t2","t3"], ["t4"]],
+    "current_phase": 1,
+    "completed_todos": {"t1": {...}, "t2": {...}},
+    "status": "paused",                 # running | paused | cancelled
+    "paused_at_phase": 2,
+}
+```
+
+→ Checkpoint와 함께 영속화. 서버 재시작 시 ws_agent가 interrupt payload + restore_progress로 복원.
 
 ### 5.3 직렬화 경계
 
@@ -1055,3 +1181,4 @@ HITL 모든 결정 확인        → 패턴 학습으로 자동 추천    → �
 | v1.4 | 2026-04-16 | 도윤 + Sprint 0~6 | **대규모 업데이트 — v2 재설계 공식화**: StructuredQuery 도입, TaskType 17 enum, 3-Level Team/Agent/Tool 계층, AgentPool Eager Init, DAG 기반 병렬 실행 자동 추론, ExecutionStrategy enum 제거, Scheduler 레이어 미도입 결정, Planning 4-Step, Stub Tool mock 처리, 3-Tier 스케일링 전략, 정직성 원칙, 학습 데이터 축적 계획, preprocessing 체인 필수 규칙 (Sprint 6) |
 | v1.4.1 | 2026-04-16 | 도윤 + Sprint 7~8 | Sprint 7: 50 쿼리 E2E 회귀 76% 통과. Sprint 8: stage 파일 분리 + builder 축약. |
 | **v1.5** | **2026-04-17** | **도윤 + Sprint 9** | **Sprint 9-1**: LLM 모델 gpt-4o → GPT-5.4 mini/nano 레이어별 분기 (비용 77%↓, 속도 22%↑). 3모델 비교 테스트(gpt-5/5.4-mini/5.4-nano × 단순/복잡 10쿼리) 기반 선정. client.py에 `max_completion_tokens` GPT-5+ 호환 추가. <br>**Sprint 9-2**: Planning 3계층 프롬프트 도입 (단일 13KB → Stage1 팀/Stage2 Agent/Stage3 Todo 분리). 복잡 쿼리 통과율 4/5 → 5/5. 기존 planning.yaml → planning_legacy.yaml 보존. |
+| **v1.6** | **2026-04-19** | **도윤 + Sprint 10~12** | **Sprint 10~11**: AsyncPostgresSaver 연결 — Checkpointer 정식 사용, `thread_id`로 interrupt resume. <br>**Sprint 12**: HITL Manager를 **PM/HITL Layer**로 승격. Executor는 Phase 단위 실행자(`execute_phase`)로 단순화. `hitl.should_continue()` 루프, `ExecutionProgress` Checkpoint 영속화, Cascade 무효화(`todo_manager.calculate_cascade`), interrupt 분기(plan_review/execution_pause), 자동 우회(cognitive/planning 중 pause → plan_review 자동 approve), WebSocket 이중 채널(/ws/agent + /ws/hitl). `AgentState.execution_progress` 추가. <br>**Sprint 13~15 로드맵 추가**: 13(Session/Thread 재설계 ~6h), 14(HITL 고도화 ~13h), 15(Memory 채팅 저장/불러오기 ~15h). Feedback/Learning은 범위 밖. |

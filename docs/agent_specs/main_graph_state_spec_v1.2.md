@@ -4,12 +4,19 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | 작업중 |
-| 버전 | v1.1 |
-| 최종 수정일 | 2026-04-10 |
+| 진행상태 | 작업중 (Sprint 12 반영) |
+| 버전 | **v1.3** |
+| 최종 수정일 | 2026-04-19 |
 | State 클래스 | `AgentState` (TypedDict) |
 | 코드 위치 | `backend/app/dream_agent/states/agent_state.py` |
 | Reducer 위치 | `backend/app/dream_agent/states/reducers.py` |
+| 이전 버전 | v1.1 (2026-04-10) |
+
+> **v1.3 What's New** (Sprint 12 + 13 로드맵)
+> - `execution_progress` 필드 신규 (Sprint 12) — HITL Pause/Resume 영속화
+> - v2 실제 사용 필드 정리 (`structured_query`, `plan`, `execution_result`, `response`)
+> - Sprint 13 예정 필드(`user_id`, `conversation_id`, `turn_id`, `conversation_history`) 명시
+> - v1 잔재 필드(`cognitive_result`, `planning_result`, `response_result`) — deprecated 표시 후 정리 예정
 
 > 이 문서는 **Main Graph (4-Layer)의 AgentState**를 정의하는 명세서이다.
 > Execution 내부의 subgraph State는 Agent 구현 시 별도 작성한다.
@@ -29,24 +36,73 @@
 
 ---
 
-## 2. 스키마
+## 2. 스키마 (v1.3 — v2 실사용 기준)
+
+### 2.0 현행 (v2 코드 기준, Sprint 12 반영)
 
 | 필드 | 타입 | Reducer | 초기값 | Pydantic 모델 | 없을 때의 의미 | 설명 |
 |------|------|---------|--------|---------------|-------------|------|
-| `session_id` | `str` | - | (필수) | - | - | 세션 식별자 |
+| `session_id` | `str` | - | (필수) | - | - | 세션 식별자 (Sprint 13에서 `turn_id` alias로 deprecated) |
 | `user_input` | `str` | - | (필수) | - | - | 사용자 원본 입력 |
 | `language` | `str` | - | `"ko"` | - | 한국어 기본 | 언어 코드 (ko/en/ja) |
-| `cognitive_result` | `dict[str, Any]` | - (LWW) | `{}` | `CognitiveOutput` | 아직 처리 안 됨 | Intent + 명확화 여부 + 추천 Tool |
-| `planning_result` | `dict[str, Any]` | - (LWW) | `{}` | `PlanningOutput` | 아직 처리 안 됨 | Planning 메타데이터 |
-| `plan` | `dict[str, Any]` | - (LWW) | `{}` | `Plan` | 아직 처리 안 됨 | Plan 전체 (Todo 리스트 + DAG) |
-| `todos` | `Annotated[list, todo_reducer]` | `todo_reducer` | `[]` | `list[TodoItem]` | 아직 처리 안 됨 | Todo 리스트 (ID 기반 병합 + priority 정렬) |
-| `execution_results` | `Annotated[dict, results_reducer]` | `results_reducer` | `{}` | `dict[str, ExecutionResult]` | 아직 처리 안 됨 | todo_id → 실행 결과 |
-| `response_result` | `dict[str, Any]` | - (LWW) | `{}` | `ResponseOutput` | 아직 처리 안 됨 | 최종 응답 (포맷 + 텍스트 + 첨부) |
+| `structured_query` | `dict[str, Any]` | - (LWW) | `{}` | `StructuredQuery` | 아직 처리 안 됨 | Cognitive 산출 (targets/goal/tasks/meta) |
+| `plan` | `dict[str, Any]` | - (LWW) | `{}` | `Plan` | 아직 처리 안 됨 | Planning 산출 (Todo + DAG) |
+| `execution_result` | `dict[str, Any]` | - (LWW) | `{}` | `ExecutionResult` | 아직 처리 안 됨 | Execution 산출 (todos/phase_timings/overall_status) |
+| **`execution_progress`** | `dict[str, Any]` | - (LWW) | `{}` | `ExecutionProgress` (dataclass) | Pause/Resume 정보 없음 | **✅ Sprint 12 신규** — Phase별 진행 상태 + completed_todos. Checkpoint 영속화. |
+| `response` | `dict[str, Any]` | - (LWW) | `{}` | `ResponsePayload` | 아직 처리 안 됨 | 최종 응답 (format/text/summary/attachments) |
 | `error` | `Optional[str]` | - (LWW) | `None` | - | 에러 없음 | 에러 메시지. 마지막 에러만 남음 |
-| `hitl_pending` | `Optional[dict]` | - (LWW) | `None` | 미정 (아래 최소 구조 참조) | HITL 대기 없음 | HITL 요청/응답 데이터 |
+| `hitl_pending` | `Optional[dict]` | - (LWW) | `None` | (interrupt payload) | HITL 대기 없음 | interrupt() 시 임시 보관 (현재는 graph_state.tasks에서 직접 추출) |
 | `trace` | `Annotated[list, trace_reducer]` | `trace_reducer` | `[]` | - | 로그 없음 | 실행 트레이스 (append-only, 최대 200개) |
 
+### 2.0-a Sprint 13 예정 필드 (Session/Thread 재설계)
+
+| 필드 | 타입 | 용도 |
+|------|------|------|
+| `user_id` | `str` | 사용자 식별 (Multi-user 대비, 현재는 mock) |
+| `conversation_id` | `str` | 대화방 단위 (UI 채팅방 1개 = 1 conversation) |
+| `turn_id` | `str` | 단일 쿼리 단위 (대화 안의 1턴) |
+| `conversation_history` | `list[dict]` | Cognitive 주입용 최근 N턴 요약 (Sprint 15에서 MemoryManager가 채움) |
+
+> Sprint 13 적용 시 `thread_id = f"{conversation_id}_{turn_id}"`로 LangGraph Checkpointer 호출.
+> `session_id`는 deprecated alias로 `turn_id`와 동일 값 유지 (하위 호환).
+
+### 2.0-b Deprecated 필드 (v1 잔재, v2 코드 미사용)
+
+| 필드 | 상태 | 대체 |
+|------|------|------|
+| `cognitive_result` | deprecated | `structured_query` |
+| `planning_result` | deprecated | `plan` (Planning 메타는 plan.plan_notes로 흡수) |
+| `execution_results` | deprecated | `execution_result` (단수) — todos는 execution_result.todos 안에 |
+| `todos` | deprecated | `plan.todos` + `execution_result.todos`로 분리 |
+| `response_result` | deprecated | `response` |
+
+> 정리는 Sprint 13/15에서 일괄 진행 (현 시점은 v2 코드는 신규 필드만 사용).
+
 > **LWW** = Last Write Wins. Reducer가 없는 필드는 마지막으로 쓴 값이 이긴다.
+
+### 2.0-c execution_progress 상세 (Sprint 12 신규)
+
+```python
+{
+    "session_id": "sess_xxx",            # = turn_id (Sprint 13)
+    "plan": {...},                        # 현재 유효한 Plan (수정 반영)
+    "phases": [["t1"], ["t2", "t3"], ["t4"]],   # DAG 분석 결과
+    "current_phase": 1,                   # 0-based 진행 위치
+    "completed_todos": {                  # todo_id → result
+        "t1": {"status": "completed", "data": {...}},
+    },
+    "status": "paused",                   # running | paused | cancelled
+    "paused_at_phase": 2,                 # paused일 때만 의미 있음
+}
+```
+
+**라이프사이클**:
+1. execution_stage 진입 시 `hitl.create_progress(session_id, plan)` 호출
+2. Phase 완료마다 `hitl.report_phase_complete(session_id, phase_results)` → completed_todos 누적
+3. 사용자 Pause 요청 → `hitl.request_pause(session_id)` → 다음 Phase 직전 interrupt
+4. 사용자 Resume → ws_hitl이 `hitl.request_resume()` → astream에 LGCommand(resume) 전달
+5. Todo 수정/삭제 → cascade 무효화 → completed_todos에서 invalidated 제거 → phases 재구성
+6. 모든 Phase 완료 → `hitl.get_execution_result(session_id)` → ExecutionResult 조립
 
 ---
 
@@ -146,22 +202,27 @@ planning_result: dict = {
 
 ---
 
-## 3. Reader/Writer 매트릭스
+## 3. Reader/Writer 매트릭스 (v1.3 — v2 실사용)
 
-| 필드 | cognitive | planning | execution | response | 비고 |
-|------|:-:|:-:|:-:|:-:|------|
-| `session_id` | R | R | R | - | 전 레이어 참조 |
-| `user_input` | R | - | - | - | Cognitive만 사용 |
-| `language` | R | - | R | R | 다국어 지원용 |
-| `cognitive_result` | **W** | R | - | R | Cognitive→Planning, Response |
-| `planning_result` | - | **W** | - | R | Planning 메타 (응답에 포함 가능) |
-| `plan` | - | **W** | R | R | Planning→Execution, Response |
-| `todos` | - | **W** | **R/W** | R | Planning 생성, Execution 상태 업데이트 |
-| `execution_results` | - | - | **W** | R | Execution→Response |
-| `response_result` | - | - | - | **W** | Response 최종 출력 |
-| `error` | W | W | W | W | 모든 레이어에서 에러 발생 가능 |
-| `hitl_pending` | - | W | W | - | HITL Manager가 관리 |
-| `trace` | W | W | W | W | 모든 레이어에서 로그 추가 |
+| 필드 | cognitive | planning | execution | response | hitl_manager | 비고 |
+|------|:-:|:-:|:-:|:-:|:-:|------|
+| `session_id` | R | R | R | R | R | 전 레이어 참조 (Sprint 13: `turn_id` 추가) |
+| `user_input` | R | - | - | - | - | Cognitive만 사용 |
+| `language` | R | - | - | R | - | 다국어 지원용 |
+| `structured_query` | **W** | R | - | R | - | Cognitive→Planning, Response |
+| `plan` | - | **W** | R | R | R/W | Planning 생성, Execution 참조, **HITL 수정 시 갱신** |
+| `execution_result` | - | - | **W** | R | R | Execution→Response |
+| **`execution_progress`** | - | - | R | - | **R/W** | ✅ Sprint 12 — HITL Manager가 PM으로서 관리 |
+| `response` | - | - | - | **W** | - | Response 최종 출력 |
+| `error` | W | W | W | W | W | 모든 레이어에서 에러 발생 가능 |
+| `hitl_pending` | - | (interrupt) | (interrupt) | - | R | interrupt() payload (graph_state.tasks에서 추출) |
+| `trace` | W | W | W | W | - | 모든 레이어에서 로그 추가 |
+
+**Sprint 12 변화**:
+- `execution_progress` 필드 신규 — Writer는 hitl_manager 단독 (executor는 phase 결과만 보고)
+- `plan` Writer가 hitl_manager로 확장됨 (Todo 수정/삭제/추가 시 갱신)
+
+**v1.1 매트릭스 (deprecated 필드 포함)는 §3.0 참조 (아카이브).**
 
 **매트릭스에서 읽을 수 있는 것:**
 
@@ -415,3 +476,4 @@ response_node:
 |------|------|--------|----------|
 | v1.0 | 2026-04-01 | 도윤 | 초기 작성. 현재 코드 기반 AgentState 명세 |
 | v1.1 | 2026-04-10 | 도윤 | §2.1 신설: Planning 산출물 하위 구조 (plan.visualization, planning_result.generation_trace, planning_result.tool_selection_reason). TodoItem에 agent 필드 추가 명시 |
+| **v1.3** | **2026-04-19** | **도윤 + Sprint 12** | **v2 실사용 기준으로 §2 스키마 전면 갱신**. (1) `execution_progress` 필드 신규 — Sprint 12 HITL PM 구조의 핵심 영속화 필드(ExecutionProgress dataclass: phases, current_phase, completed_todos, status, paused_at_phase). (2) v2 코드 실사용 필드 정리(`structured_query`/`plan`/`execution_result`/`response` 단수형 4종). (3) v1 잔재 필드 deprecated 표시(`cognitive_result`/`planning_result`/`execution_results`/`todos`/`response_result`). (4) Sprint 13 예정 필드 명시(`user_id`/`conversation_id`/`turn_id`/`conversation_history`). (5) §3 Reader/Writer 매트릭스에 hitl_manager 컬럼 추가 — `plan`과 `execution_progress` Writer 갱신. |

@@ -5,9 +5,9 @@
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
 | 진행상태 | 작업중 |
-| 버전 | v0.5 |
-| 최종 수정일 | 2026-04-09 |
-| 이전 버전 | v0.4 (data_analysis_agent → 3개 분리) |
+| 버전 | v0.6 |
+| 최종 수정일 | 2026-04-19 |
+| 이전 버전 | v0.5 (2026-04-09) |
 
 > v0.5 변경 사항:
 > - **report_agent 역할 재정의**: 기존 "분석 종합 + 보고서 + PDF"에서 "분석 결과 종합 + LLM 스토리 구성"으로 축소
@@ -511,6 +511,25 @@ report_agent → 보고서 텍스트 + 인사이트
 
 ---
 
+## 4-A. Tool YAML `requires_approval` 필드 (Sprint 14 예정)
+
+> Sprint 14 (HITL 고도화) A3 항목에서 사용 예정. 본 문서의 Tool 카탈로그 정의 시 후속 적용 대상이다.
+
+각 Tool YAML에 `requires_approval: bool` 필드를 추가하여 **실행 전 사용자 확인 필요 여부**를 표시한다.
+
+| Tool 후보 | 사유 |
+|---|---|
+| `pdf_converter` | 유료 API + 외부 출력물 |
+| `ad_image_generator` | 유료 LLM Vision API |
+| `frame_image_generator` | 영상 프레임 (다량 호출) |
+| `video_compositor` | 무거운 연산 + 외부 처리 |
+| `voice_generator` | 유료 TTS |
+| `meta_ads_collector` (실집행 시) | 유료 매체 API quota |
+
+> Sprint 14 구현 시 execution_stage가 Todo 실행 전 `requires_approval=true`인 경우 interrupt() 호출 → 사용자 승인 후 실행. 거부 시 해당 Todo skip.
+
+---
+
 ## 5. 미확정 사항
 
 | 항목 | 선택지 | 결정 시점 |
@@ -546,3 +565,4 @@ report_agent → 보고서 텍스트 + 인사이트
 | v0.3 | 2026-04-01 | 도윤 | 고도화 계획 반영. 요서파서, KPI분석, 키워드최적화, 가이드라인분석, 세이프티검수 추가 |
 | v0.4 | 2026-04-09 | 도윤 | `data_analysis_agent`를 `collection_agent` / `preprocessing_agent` / `analysis_agent` 3개로 분리. 6 Agent + 공유 Tool 구조로 재편. Agent 1 섹션 → Agent 1/2/3 섹션, image/video는 Agent 5/6으로 번호 이동. 기능 매핑 표·트리 구조·미확정 사항 동기화 |
 | v0.5 | 2026-04-09 | 도윤 | ADALLPIN 기능 명세서 흡수. (1) `report_agent` 역할 축소(분석 종합+LLM 스토리). (2) `pdf_agent` 신설(PDF 렌더링 전담). (3) `preprocessing_agent`에 텍스트 클렌징 8단계 파이프라인 + 5개 Tool 추가(repeat_char_normalizer/html_url_stripper/sponsored_detector/length_filter/duplicate_detector/language_detector/spell_normalizer/kpi_calculator/pii_masker). (4) `analysis_agent`에 POC-01~08 8개 시나리오 + LLM 사용 원칙 추가. (5) `video_creation_agent` POC 범위 명시(스토리보드까지). (6) 모든 agent에 1차/2차/3차 단계별 범위 표 추가. 7 Agent + 공유 Tool 구조 |
+| **v0.6** | **2026-04-19** | **도윤 + Sprint 12 메모** | §4-A 신규 — Sprint 14(HITL 고도화) A3 항목에 대비한 Tool YAML `requires_approval: bool` 필드 적용 대상 명시(pdf_converter, ad_image_generator, frame_image_generator, video_compositor, voice_generator, meta_ads_collector). Tool 카탈로그/도메인 정의 자체 변경 없음. |

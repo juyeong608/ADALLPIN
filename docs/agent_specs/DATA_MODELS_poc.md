@@ -17,7 +17,7 @@
 5. [Intent Models](#5-intent-models)
 6. [Todo Models](#6-todo-models)
 7. [Plan Models](#7-plan-models)
-8. [Execution Models](#8-execution-models)
+8. [Execution Models](#8-execution-models) 
 9. [Step Preview Models](#9-step-preview-models)
 10. [Response Models](#10-response-models)
 11. [HITL Models](#11-hitl-models)
