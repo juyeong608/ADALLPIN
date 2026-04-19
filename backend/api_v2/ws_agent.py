@@ -180,6 +180,8 @@ async def _run_agent(
             for node_name, node_output in chunk.items():
                 if node_name == "__end__":
                     continue
+                if node_name == "__interrupt__":
+                    continue
 
                 # v2 노드명은 이미 cognitive/planning/execution/response (suffix 없음)
                 layer = node_name
@@ -206,7 +208,21 @@ async def _run_agent(
         # interrupt 감지 — planning_stage / execution_stage에서 interrupt() 호출 시
         graph_state = await agent.aget_state(config)
 
-        while graph_state.next:
+        def _has_pending_interrupts(gs) -> bool:
+            """.next가 비어있어도 tasks[].interrupts가 있으면 처리 필요.
+
+            LangGraph 특성: 같은 노드에서 resume 후 interrupt() 재호출 시
+            .next는 비어있지만 tasks.interrupts에 남음.
+            """
+            if gs.next:
+                return True
+            if gs.tasks:
+                for t in gs.tasks:
+                    if hasattr(t, "interrupts") and t.interrupts:
+                        return True
+            return False
+
+        while _has_pending_interrupts(graph_state):
             from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
             from app.dream_agent.models import HITLRequestType
             from langgraph.types import Command as LGCommand
@@ -225,6 +241,35 @@ async def _run_agent(
 
             intr_type = intr_value.get("type", "plan_review")
             logger.info("ws_agent interrupt detected", type=intr_type, next=graph_state.next)
+
+            # ── Pause 예약 상태에서 plan_review 뜨면 자동 승인 → execution_pause로 넘어감 ──
+            if intr_type == "plan_review" and hitl.is_paused(session_id):
+                logger.info("plan_review auto-approved due to pause request", session_id=session_id)
+                async for chunk in agent.astream(LGCommand(resume={"action": "approve"}), config=config):
+                    for node_name, node_output in chunk.items():
+                        if node_name == "__end__":
+                            continue
+                        if node_name == "__interrupt__":
+                            continue
+                        layer = node_name
+                        await _safe_send(websocket, {
+                            "type": "layer_start",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                            "data": {"layer": layer},
+                        })
+                        safe_output = _json_safe(node_output) if node_output else {}
+                        await _safe_send(websocket, {
+                            "type": "layer_complete",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                            "data": {"layer": layer, "output": safe_output},
+                        })
+                        if isinstance(node_output, dict):
+                            final_state.update(node_output)
+                graph_state = await agent.aget_state(config)
+                logger.info("ws_agent post-auto-approve aget_state", next=graph_state.next)
+                continue  # 다음 interrupt(execution_pause) 처리
 
             # ── 타입별 분기 ──
             if intr_type == "execution_pause":
@@ -290,6 +335,10 @@ async def _run_agent(
                     for node_name, node_output in chunk.items():
                         if node_name == "__end__":
                             continue
+                        # __interrupt__ chunk는 LangGraph 내부 제어 신호 — 대시보드 전송 안 함
+                        if node_name == "__interrupt__":
+                            logger.info("ws_agent inner astream got __interrupt__ chunk")
+                            continue
                         layer = node_name
                         await _safe_send(websocket, {
                             "type": "layer_start",
@@ -308,6 +357,11 @@ async def _run_agent(
                             final_state.update(node_output)
 
                 graph_state = await agent.aget_state(config)
+                logger.info(
+                    "ws_agent post-resume aget_state",
+                    next=graph_state.next,
+                    tasks_count=len(graph_state.tasks) if graph_state.tasks else 0,
+                )
                 continue  # while 루프 재확인 (이중 interrupt 대비)
 
             # ── plan_review (기존 로직, 변경 없음) ──
@@ -373,6 +427,8 @@ async def _run_agent(
                 for node_name, node_output in chunk.items():
                     if node_name == "__end__":
                         continue
+                    if node_name == "__interrupt__":
+                        continue
                     layer = node_name
                     await _safe_send(websocket, {
                         "type": "layer_start",
@@ -391,6 +447,7 @@ async def _run_agent(
                         final_state.update(node_output)
 
             graph_state = await agent.aget_state(config)
+            logger.info("ws_agent post-plan_review aget_state", next=graph_state.next)
 
         # 최종 응답 추출
         response_payload = final_state.get("response", {}) if final_state else {}

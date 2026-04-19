@@ -8,8 +8,14 @@ Phase 3 Gate 통과 후 run_server.py로 rename + api_v2 → api 이관.
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
+
+# Windows PowerShell 버퍼링 방지
+os.environ.setdefault("PYTHONUNBUFFERED", "1")
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
 
 backend_path = Path(__file__).parent / "backend"
 sys.path.insert(0, str(backend_path))
