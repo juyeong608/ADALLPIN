@@ -5,9 +5,12 @@
 
 메시지 타입:
   수신 (브라우저 → 서버):
-    - hitl_response: Plan 승인/거부/수정 응답
-    - todo_modify:   HITL 대기 중 Todo 수정
-    - todo_delete:   HITL 대기 중 Todo 삭제
+    - hitl_response: Plan 승인/거부/수정 응답 (request_id 기반)
+    - pause:         Execution 중 일시중단 요청
+    - resume:        Execution 재개 요청
+    - todo_modify:   Plan review / Execution pause 중 Todo 수정
+    - todo_delete:   Todo 삭제
+    - todo_add:      Todo 추가 (Execution pause 중만)
     - ping:          keepalive
 
   발신 (서버 → 브라우저):
@@ -74,6 +77,9 @@ async def hitl_endpoint(
             elif msg_type == "todo_delete":
                 await _handle_todo_delete(websocket, data)
 
+            elif msg_type == "todo_add":
+                await _handle_todo_add(websocket, data)
+
             elif msg_type == "pause":
                 await _handle_pause(websocket, data)
 
@@ -136,7 +142,12 @@ async def _handle_hitl_response(websocket: WebSocket, data: dict) -> None:
 
 
 async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
-    """todo_modify 처리 — todo_manager로 Todo 수정 + 결과 반환."""
+    """todo_modify 처리.
+
+    두 케이스:
+      - Execution pause 중: hitl_manager.handle_todo_edit (progress 기반 + cascade 무효화)
+      - Plan review 중:     기존 pending_request 기반 (간단 수정)
+    """
     from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
     from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
 
@@ -145,18 +156,31 @@ async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
     todo_id = payload.get("todo_id")
     changes = payload.get("changes", {})
 
-    if not todo_id:
+    if not todo_id or not session_id:
         await _safe_send(websocket, {
             "type": "error",
             "timestamp": _iso_now(),
-            "data": {"message": "todo_id는 필수입니다."},
+            "data": {"message": "session_id와 todo_id는 필수입니다."},
         })
         return
 
     hitl = get_hitl_manager()
-    request = hitl.get_pending_request(session_id) if session_id else None
-    plan = request.data if request else {}
 
+    # Execution pause 케이스 (progress 존재 + paused 상태)
+    progress = hitl.get_progress(session_id)
+    if progress and progress.status == "paused":
+        result = hitl.handle_todo_edit(session_id, todo_id, changes)
+        await _safe_send(websocket, {
+            "type": "hitl_ack",
+            "timestamp": _iso_now(),
+            "data": {"action": "todo_modify", "todo_id": todo_id, **result,
+                     "plan": progress.plan},
+        })
+        return
+
+    # Plan review 케이스 (pending_request.data 수정)
+    request = hitl.get_pending_request(session_id)
+    plan = request.data if request else {}
     if not plan:
         await _safe_send(websocket, {
             "type": "error",
@@ -168,7 +192,6 @@ async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
     tm = get_todo_manager()
     plan = tm.modify_todo(plan, todo_id, changes)
     issues = tm.validate(plan)
-
     if request:
         request.data = plan
 
@@ -176,16 +199,14 @@ async def _handle_todo_modify(websocket: WebSocket, data: dict) -> None:
         "type": "hitl_ack",
         "timestamp": _iso_now(),
         "data": {
-            "action": "todo_modify",
-            "todo_id": todo_id,
-            "plan": plan,
-            "issues": issues,
+            "action": "todo_modify", "todo_id": todo_id,
+            "plan": plan, "issues": issues,
         },
     })
 
 
 async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
-    """todo_delete 처리 — todo_manager로 Todo 삭제 + 결과 반환."""
+    """todo_delete — Execution pause / Plan review 분기."""
     from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
     from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
 
@@ -193,18 +214,29 @@ async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
     session_id = payload.get("session_id")
     todo_id = payload.get("todo_id")
 
-    if not todo_id:
+    if not todo_id or not session_id:
         await _safe_send(websocket, {
             "type": "error",
             "timestamp": _iso_now(),
-            "data": {"message": "todo_id는 필수입니다."},
+            "data": {"message": "session_id와 todo_id는 필수입니다."},
         })
         return
 
     hitl = get_hitl_manager()
-    request = hitl.get_pending_request(session_id) if session_id else None
-    plan = request.data if request else {}
 
+    progress = hitl.get_progress(session_id)
+    if progress and progress.status == "paused":
+        result = hitl.handle_todo_delete(session_id, todo_id)
+        await _safe_send(websocket, {
+            "type": "hitl_ack",
+            "timestamp": _iso_now(),
+            "data": {"action": "todo_delete", "todo_id": todo_id, **result,
+                     "plan": progress.plan},
+        })
+        return
+
+    request = hitl.get_pending_request(session_id)
+    plan = request.data if request else {}
     if not plan:
         await _safe_send(websocket, {
             "type": "error",
@@ -216,7 +248,6 @@ async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
     tm = get_todo_manager()
     plan = tm.delete_todo(plan, todo_id)
     issues = tm.validate(plan)
-
     if request:
         request.data = plan
 
@@ -224,43 +255,76 @@ async def _handle_todo_delete(websocket: WebSocket, data: dict) -> None:
         "type": "hitl_ack",
         "timestamp": _iso_now(),
         "data": {
-            "action": "todo_delete",
-            "todo_id": todo_id,
-            "plan": plan,
-            "issues": issues,
+            "action": "todo_delete", "todo_id": todo_id,
+            "plan": plan, "issues": issues,
         },
     })
 
 
+async def _handle_todo_add(websocket: WebSocket, data: dict) -> None:
+    """todo_add — Execution pause 중에만 지원."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
+
+    payload = data.get("data", {})
+    session_id = payload.get("session_id")
+    new_todo = payload.get("new_todo", {})
+    after_todo_id = payload.get("after_todo_id")
+
+    if not session_id or not new_todo:
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "session_id와 new_todo는 필수입니다."},
+        })
+        return
+
+    hitl = get_hitl_manager()
+    progress = hitl.get_progress(session_id)
+    if not progress or progress.status != "paused":
+        await _safe_send(websocket, {
+            "type": "error",
+            "timestamp": _iso_now(),
+            "data": {"message": "Pause 상태에서만 Todo 추가가 가능합니다."},
+        })
+        return
+
+    result = hitl.handle_todo_add(session_id, new_todo, after_todo_id=after_todo_id)
+    await _safe_send(websocket, {
+        "type": "hitl_ack",
+        "timestamp": _iso_now(),
+        "data": {"action": "todo_add", **result, "plan": progress.plan},
+    })
+
+
 async def _handle_pause(websocket: WebSocket, data: dict) -> None:
-    """pause 처리 — pause_controller로 일시중단 요청."""
-    from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
+    """pause — hitl_manager.request_pause. execution_stage가 다음 Phase 전에 감지."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
 
     payload = data.get("data", {})
     session_id = payload.get("session_id", "")
 
-    pc = get_pause_controller()
-    success = pc.pause(session_id, reason="user_request")
+    hitl = get_hitl_manager()
+    hitl.request_pause(session_id, reason="user_request")
 
     await _safe_send(websocket, {
         "type": "hitl_ack",
         "timestamp": _iso_now(),
-        "data": {"action": "pause", "session_id": session_id, "accepted": success},
+        "data": {"action": "pause", "session_id": session_id, "accepted": True},
     })
 
 
 async def _handle_resume(websocket: WebSocket, data: dict) -> None:
-    """resume 처리 — pause_controller로 재개."""
-    from app.dream_agent.workflow_managers.hitl_manager import get_pause_controller
+    """resume — hitl_manager.request_resume."""
+    from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
 
     payload = data.get("data", {})
     session_id = payload.get("session_id", "")
 
-    pc = get_pause_controller()
-    success = pc.resume(session_id)
+    hitl = get_hitl_manager()
+    hitl.request_resume(session_id)
 
     await _safe_send(websocket, {
         "type": "hitl_ack",
         "timestamp": _iso_now(),
-        "data": {"action": "resume", "session_id": session_id, "accepted": success},
+        "data": {"action": "resume", "session_id": session_id, "accepted": True},
     })

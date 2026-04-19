@@ -203,31 +203,117 @@ async def _run_agent(
                 if isinstance(node_output, dict):
                     final_state.update(node_output)
 
-        # interrupt 감지 — planning_stage에서 interrupt() 호출 시 astream이 여기서 끝남
+        # interrupt 감지 — planning_stage / execution_stage에서 interrupt() 호출 시
         graph_state = await agent.aget_state(config)
 
         while graph_state.next:
-            # interrupt 발생 — hitl_manager로 사용자 응답 대기
             from app.dream_agent.workflow_managers.hitl_manager import get_hitl_manager
             from app.dream_agent.models import HITLRequestType
+            from langgraph.types import Command as LGCommand
 
             hitl = get_hitl_manager()
 
-            # interrupt 데이터에서 plan 추출 (planning_stage의 interrupt payload)
-            plan_data = {}
-            logger.info("ws_agent interrupt detected", next=graph_state.next, tasks_count=len(graph_state.tasks))
+            # interrupt payload 추출
+            intr_value = {}
             if graph_state.tasks:
                 for task in graph_state.tasks:
-                    logger.info("ws_agent task", name=getattr(task, "name", "?"), has_interrupts=bool(hasattr(task, "interrupts") and task.interrupts))
                     if hasattr(task, "interrupts") and task.interrupts:
-                        intr_value = task.interrupts[0].value
-                        if isinstance(intr_value, dict):
-                            plan_data = intr_value.get("plan", {})
-                            logger.info("ws_agent plan from interrupt", todos_count=len(plan_data.get("todos", [])))
+                        val = task.interrupts[0].value
+                        if isinstance(val, dict):
+                            intr_value = val
                             break
+
+            intr_type = intr_value.get("type", "plan_review")
+            logger.info("ws_agent interrupt detected", type=intr_type, next=graph_state.next)
+
+            # ── 타입별 분기 ──
+            if intr_type == "execution_pause":
+                # Execution 중 Pause — progress 복원 + paused 이벤트
+                progress_snap = intr_value.get("progress", {})
+
+                # 서버 재시작 대비: 싱글톤에 progress 없으면 Checkpoint에서 복원
+                if not hitl.get_progress(session_id):
+                    hitl.restore_progress(session_id, progress_snap)
+                    logger.info("progress restored from checkpoint", session_id=session_id)
+
+                request = hitl.create_request(
+                    session_id=session_id,
+                    request_type=HITLRequestType.APPROVAL,
+                    message="실행이 일시중단되었습니다.",
+                    data=progress_snap,
+                    options=["resume", "cancel"],
+                    timeout_sec=600,
+                )
+
+                await cb_manager.emit(session_id, {
+                    "type": "paused",
+                    "session_id": session_id,
+                    "timestamp": _iso_now(),
+                    "data": {
+                        "request_id": request.request_id,
+                        "completed": progress_snap.get("completed_todos", []),
+                        "total": len(progress_snap.get("plan", {}).get("todos", [])),
+                        "current_phase": progress_snap.get("current_phase", 0),
+                    },
+                })
+
+                response = await hitl.wait_for_response(request.request_id, timeout=600)
+
+                if response is None:
+                    await _safe_send(websocket, {
+                        "type": "error",
+                        "session_id": session_id,
+                        "timestamp": _iso_now(),
+                        "data": {"code": "PAUSE_TIMEOUT", "message": "일시중단 해제 대기 시간 초과 (10분)"},
+                    })
+                    return
+
+                logger.info("ws_agent pause response", action=response.action, session_id=session_id)
+
+                # hitl_manager에 resume/cancel 요청 반영
+                if response.action == "cancel":
+                    hitl.request_cancel(session_id)
+                else:
+                    hitl.request_resume(session_id)
+
+                # resumed 이벤트
+                await cb_manager.emit(session_id, {
+                    "type": "resumed",
+                    "session_id": session_id,
+                    "timestamp": _iso_now(),
+                    "data": {"action": response.action},
+                })
+
+                # Command(resume=...) 전송 → execution_stage 재진입
+                resume_value = {"action": response.action, "value": response.value}
+                async for chunk in agent.astream(LGCommand(resume=resume_value), config=config):
+                    for node_name, node_output in chunk.items():
+                        if node_name == "__end__":
+                            continue
+                        layer = node_name
+                        await _safe_send(websocket, {
+                            "type": "layer_start",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                            "data": {"layer": layer},
+                        })
+                        safe_output = _json_safe(node_output) if node_output else {}
+                        await _safe_send(websocket, {
+                            "type": "layer_complete",
+                            "session_id": session_id,
+                            "timestamp": _iso_now(),
+                            "data": {"layer": layer, "output": safe_output},
+                        })
+                        if isinstance(node_output, dict):
+                            final_state.update(node_output)
+
+                graph_state = await agent.aget_state(config)
+                continue  # while 루프 재확인 (이중 interrupt 대비)
+
+            # ── plan_review (기존 로직, 변경 없음) ──
+            plan_data = intr_value.get("plan", {})
             if not plan_data:
                 plan_data = final_state.get("plan", {})
-                logger.info("ws_agent plan from final_state", todos_count=len(plan_data.get("todos", [])))
 
             todo_count = len(plan_data.get("todos", []))
             request = hitl.create_request(
@@ -239,7 +325,6 @@ async def _run_agent(
                 timeout_sec=300,
             )
 
-            # 대시보드에 HITL 요청 알림
             await cb_manager.emit(session_id, {
                 "type": "hitl_request",
                 "session_id": session_id,
@@ -254,7 +339,6 @@ async def _run_agent(
 
             logger.info("ws_agent HITL waiting", session_id=session_id, request_id=request.request_id)
 
-            # 사용자 응답 대기 (ws_hitl에서 submit_response 호출 시 풀림)
             response = await hitl.wait_for_response(request.request_id, timeout=300)
 
             if response is None:
@@ -267,9 +351,6 @@ async def _run_agent(
                 return
 
             logger.info("ws_agent HITL response", action=response.action, session_id=session_id)
-
-            # 재개 — Command(resume=...) 로 LangGraph에 응답 전달
-            from langgraph.types import Command as LGCommand
             resume_value = {"action": response.action, "value": response.value}
 
             # 거부 시: 즉시 complete 전송 + astream은 조용히 소비 후 종료
@@ -283,7 +364,6 @@ async def _run_agent(
                         "result": {"text": "실행 계획이 거부되었습니다.", "format": "text"},
                     },
                 })
-                # Checkpoint 정리를 위해 resume 실행 (이벤트 안 보냄)
                 async for chunk in agent.astream(LGCommand(resume=resume_value), config=config):
                     pass
                 logger.info("ws_agent rejected + cleaned up", session_id=session_id)
@@ -310,7 +390,6 @@ async def _run_agent(
                     if isinstance(node_output, dict):
                         final_state.update(node_output)
 
-            # 재개 후 다시 interrupt 있는지 확인
             graph_state = await agent.aget_state(config)
 
         # 최종 응답 추출
