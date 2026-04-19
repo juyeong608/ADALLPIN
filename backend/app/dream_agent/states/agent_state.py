@@ -31,6 +31,18 @@ class AgentState(TypedDict, total=False):
     # ─── Execution 산출 ───
     execution_result: dict[str, Any]      # ExecutionResult.model_dump()
 
+    # ─── Execution 진행 상태 (HITL pause/resume용, Checkpoint 저장) ───
+    # 서버 재시작 시 싱글톤 초기화 → interrupt payload + 이 필드에서 복원
+    # 사용 패턴: state.get("execution_progress") or {}
+    execution_progress: dict[str, Any]
+    # {
+    #   "completed_todos": ["t1", "t2"],
+    #   "completed_results": {"t1": {...}, "t2": {...}},
+    #   "plan": {현재 Plan},
+    #   "status": "paused",
+    #   "current_phase": 2,
+    # }
+
     # ─── Response 산출 ───
     response: dict[str, Any]              # ResponsePayload.model_dump()
 

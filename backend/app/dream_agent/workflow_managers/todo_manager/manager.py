@@ -5,11 +5,21 @@ Plan dict (model_dump된 상태)를 직접 조작.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class CascadeResult:
+    """연쇄 무효화 계산 결과"""
+    invalidated_todos: list[str]     # 무효화된 Todo ID (Phase 순서)
+    restart_from: Optional[str]      # 재시작 시작점
+    preserved_results: dict[str, dict]  # 유지되는 결과
+    new_plan: dict                   # 수정된 Plan (참조만)
 
 
 class TodoManager:
@@ -89,6 +99,99 @@ class TodoManager:
         plan["dag"] = dag
         plan["dependency_graph"] = dag
         return plan
+
+    def _build_phases_from_plan(self, plan: dict) -> list[list[str]]:
+        """dict Plan에서 Phase 계산. executor.build_phases(Pydantic)와 동일 로직.
+
+        각 Phase는 sorted(ready)로 정렬 — 재현성 보장.
+        stuck deps 발생 시 로그 + break (executor와 동일).
+        """
+        todos = plan.get("todos", [])
+        dag = plan.get("dag", plan.get("dependency_graph", {}))
+
+        if not todos:
+            return []
+
+        todo_by_id = {t["id"]: t for t in todos}
+        remaining = set(todo_by_id.keys())
+        completed: set[str] = set()
+        phases: list[list[str]] = []
+
+        while remaining:
+            ready = [
+                tid for tid in remaining
+                if all(dep in completed for dep in dag.get(tid, []))
+            ]
+            if not ready:
+                logger.error("DAG stuck — unresolvable deps", remaining=list(remaining))
+                break
+            phases.append(sorted(ready))
+            for tid in ready:
+                completed.add(tid)
+                remaining.discard(tid)
+
+        return phases
+
+    def calculate_cascade(
+        self,
+        modified_todo_id: str,
+        completed_todos: dict[str, dict],
+        plan: dict,
+    ) -> CascadeResult:
+        """수정된 Todo로부터 downstream 의존성 추적 → 무효화 계산.
+
+        read-only: plan을 변형하지 않음 (dag 읽기만).
+
+        Args:
+            modified_todo_id: 수정/삭제된 Todo ID
+            completed_todos: 완료된 Todo 결과 {todo_id: result_dict}
+            plan: 현재 Plan (dict)
+
+        Returns:
+            CascadeResult — 무효화 목록, 재시작 지점, 보존 결과
+        """
+        dag = plan.get("dag", plan.get("dependency_graph", {}))
+
+        # downstream BFS
+        invalidated_set: set[str] = set()
+        queue = [modified_todo_id]
+        while queue:
+            current = queue.pop(0)
+            if current in invalidated_set:
+                continue
+            invalidated_set.add(current)
+            for todo_id, deps in dag.items():
+                if current in deps and todo_id not in invalidated_set:
+                    queue.append(todo_id)
+
+        # 보존할 결과 (무효화 안 된 완료 Todo)
+        preserved = {
+            tid: result for tid, result in completed_todos.items()
+            if tid not in invalidated_set
+        }
+
+        # Phase 순서 기반 정렬 (재현성)
+        phases = self._build_phases_from_plan(plan)
+        invalidated_ordered: list[str] = []
+        for phase in phases:
+            for tid in phase:
+                if tid in invalidated_set:
+                    invalidated_ordered.append(tid)
+
+        # dag에 없는 id(삭제된 경우 등)도 포함
+        for tid in invalidated_set:
+            if tid not in invalidated_ordered:
+                invalidated_ordered.append(tid)
+
+        # restart_from — 무효화된 것 중 Phase 순서상 가장 빠른 것
+        restart_from = invalidated_ordered[0] if invalidated_ordered else modified_todo_id
+
+        return CascadeResult(
+            invalidated_todos=invalidated_ordered,
+            restart_from=restart_from,
+            preserved_results=preserved,
+            new_plan=plan,
+        )
 
     def _detect_cycle(self, dag: dict[str, list[str]]) -> Optional[str]:
         WHITE, GRAY, BLACK = 0, 1, 2
