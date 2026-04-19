@@ -220,6 +220,39 @@ def _iso_now() -> str:
 
 
 # ────────────────────────────────────────────────────────
+# Phase 실행 (HITL PM 구조 — hitl_manager 지시용)
+# ────────────────────────────────────────────────────────
+
+async def execute_phase(
+    todos: list[PlannedTodo],
+    context: ExecutionContext,
+    previous_results: dict[str, TodoResult] | None = None,
+) -> list[TodoResult]:
+    """Phase 단위 병렬 실행 — 결과만 반환.
+
+    hitl_manager가 execution_stage 경유로 호출.
+    상태 관리/이벤트 emit 없음 (그건 execution_stage + callback_manager의 역할).
+
+    Args:
+        todos: 이 Phase에서 실행할 Todo 리스트 (Pydantic PlannedTodo)
+        context: ExecutionContext (session_id, plan_id)
+        previous_results: 이전 Phase 결과 (Todo 간 데이터 체인용)
+
+    Returns:
+        list[TodoResult] — 실행 결과 (FAILED도 포함)
+    """
+    if not todos:
+        return []
+
+    previous_results = previous_results or {}
+    results = await asyncio.gather(
+        *[_run_single_todo(t, context, previous_results) for t in todos],
+        return_exceptions=False,
+    )
+    return results
+
+
+# ────────────────────────────────────────────────────────
 # 메인 Executor (Sprint 10: EventBus callback)
 # ────────────────────────────────────────────────────────
 
