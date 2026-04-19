@@ -310,6 +310,200 @@ class HITLManager:
             "current_phase": p.current_phase,
         }
 
+    # ══════════════════════════════════════════
+    # PM 역할: 실행 제어 (Pause/Resume/Continue)
+    # ══════════════════════════════════════════
+
+    def should_continue(self, session_id: str) -> dict:
+        """execution_stage가 매 Phase 전에 질문 — "다음 뭐 해?"
+
+        반환:
+            {"action": "continue"} — 다음 Phase 실행
+            {"action": "pause"}    — Pause 요청됨, interrupt() 필요
+            {"action": "cancel"}   — 취소 요청됨 (추후 확장)
+        """
+        p = self._progress.get(session_id)
+        if p and p.status == "cancelled":
+            return {"action": "cancel"}
+        if session_id in self._paused:
+            return {"action": "pause"}
+        return {"action": "continue"}
+
+    def request_pause(self, session_id: str, reason: str = "user_request") -> None:
+        """Pause 플래그 세팅 — 다음 Phase 전에 execution_stage가 감지해 interrupt()."""
+        self._paused.add(session_id)
+        p = self._progress.get(session_id)
+        if p:
+            p.status = "paused"
+            p.paused_at_phase = p.current_phase
+        logger.info("pause requested", session_id=session_id, reason=reason)
+
+    def request_resume(self, session_id: str) -> None:
+        """Resume — Pause 해제."""
+        self._paused.discard(session_id)
+        p = self._progress.get(session_id)
+        if p:
+            p.status = "running"
+            p.paused_at_phase = None
+        logger.info("resume requested", session_id=session_id)
+
+    def request_cancel(self, session_id: str) -> None:
+        """Cancel — 실행 취소. should_continue가 "cancel" 반환."""
+        self._paused.discard(session_id)  # pause 해제 (cancel이 우선)
+        p = self._progress.get(session_id)
+        if p:
+            p.status = "cancelled"
+        logger.info("cancel requested", session_id=session_id)
+
+    def is_paused(self, session_id: str) -> bool:
+        """Pause 상태 조회."""
+        return session_id in self._paused
+
+    def get_remaining_phases(self, session_id: str) -> list[list[str]]:
+        """미완료 Todo만 남은 Phase 목록.
+
+        execution_stage가 while 루프 재진입 시 사용.
+        Plan 수정 후 phases가 재구성되면 자동 반영.
+        """
+        p = self._progress.get(session_id)
+        if not p:
+            return []
+        completed = self.get_completed(session_id)
+        remaining = []
+        for phase in p.phases:
+            phase_remaining = [tid for tid in phase if tid not in completed]
+            if phase_remaining:
+                remaining.append(phase_remaining)
+        return remaining
+
+    # ══════════════════════════════════════════
+    # PM 역할: Todo 수정 조율 (todo_manager 위임)
+    # ══════════════════════════════════════════
+
+    def handle_todo_edit(
+        self,
+        session_id: str,
+        todo_id: str,
+        changes: dict,
+    ) -> dict:
+        """Todo 수정 조율 — pause 상태에서만 허용.
+
+        흐름:
+          1. Pause 상태 확인
+          2. todo_manager.modify_todo → Plan 수정 (progress.plan 직접 mutate)
+          3. todo_manager.calculate_cascade → 연쇄 무효화 계산
+          4. progress.completed_todos에서 무효화된 결과 제거
+          5. phases 재구성
+          6. validate → issues 반환
+
+        Returns:
+            {"invalidated": [...], "restart_from": "...", "preserved": [...], "issues": [...]}
+            또는 {"error": "..."}
+        """
+        p = self._progress.get(session_id)
+        if not p:
+            return {"error": f"progress not found: {session_id}"}
+        if p.status != "paused":
+            return {"error": f"not paused (status={p.status})"}
+
+        from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
+        tm = get_todo_manager()
+
+        # 1) 수정 적용 (progress.plan mutate)
+        p.plan = tm.modify_todo(p.plan, todo_id, changes)
+
+        # 2) 연쇄 무효화 계산 (read-only)
+        cascade = tm.calculate_cascade(todo_id, p.completed_todos, p.plan)
+
+        # 3) 무효화된 결과 제거
+        for tid in cascade.invalidated_todos:
+            p.completed_todos.pop(tid, None)
+
+        # 4) phases 재구성
+        p.phases = tm._build_phases_from_plan(p.plan)
+
+        # 5) 검증
+        issues = tm.validate(p.plan)
+
+        logger.info(
+            "todo edited via HITL",
+            session_id=session_id, todo_id=todo_id,
+            invalidated=cascade.invalidated_todos,
+            issues=len(issues),
+        )
+        return {
+            "invalidated": cascade.invalidated_todos,
+            "restart_from": cascade.restart_from,
+            "preserved": list(cascade.preserved_results.keys()),
+            "issues": issues,
+        }
+
+    def handle_todo_delete(self, session_id: str, todo_id: str) -> dict:
+        """Todo 삭제 조율 — pause 상태에서만 허용."""
+        p = self._progress.get(session_id)
+        if not p:
+            return {"error": f"progress not found: {session_id}"}
+        if p.status != "paused":
+            return {"error": f"not paused (status={p.status})"}
+
+        from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
+        tm = get_todo_manager()
+
+        # cascade 먼저 계산 (삭제 전 의존성 기준)
+        cascade = tm.calculate_cascade(todo_id, p.completed_todos, p.plan)
+        p.plan = tm.delete_todo(p.plan, todo_id)
+
+        for tid in cascade.invalidated_todos:
+            p.completed_todos.pop(tid, None)
+
+        p.phases = tm._build_phases_from_plan(p.plan)
+        issues = tm.validate(p.plan)
+
+        logger.info(
+            "todo deleted via HITL",
+            session_id=session_id, todo_id=todo_id,
+            invalidated=cascade.invalidated_todos,
+            issues=len(issues),
+        )
+        return {
+            "invalidated": cascade.invalidated_todos,
+            "preserved": list(cascade.preserved_results.keys()),
+            "issues": issues,
+        }
+
+    def handle_todo_add(
+        self,
+        session_id: str,
+        new_todo: dict,
+        after_todo_id: Optional[str] = None,
+    ) -> dict:
+        """Todo 추가 조율 — pause 상태에서만 허용.
+
+        추가된 Todo는 미완료이므로 무효화 없음.
+        phases만 재구성.
+        """
+        p = self._progress.get(session_id)
+        if not p:
+            return {"error": f"progress not found: {session_id}"}
+        if p.status != "paused":
+            return {"error": f"not paused (status={p.status})"}
+
+        from app.dream_agent.workflow_managers.todo_manager import get_todo_manager
+        tm = get_todo_manager()
+
+        p.plan = tm.add_todo(p.plan, new_todo, after_todo_id=after_todo_id)
+        added_id = new_todo.get("id", "")
+
+        p.phases = tm._build_phases_from_plan(p.plan)
+        issues = tm.validate(p.plan)
+
+        logger.info(
+            "todo added via HITL",
+            session_id=session_id, todo_id=added_id,
+            issues=len(issues),
+        )
+        return {"added_id": added_id, "issues": issues}
+
 
 # 싱글톤
 _hitl_manager: Optional[HITLManager] = None
