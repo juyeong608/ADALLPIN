@@ -4,8 +4,8 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | 작업중 (Sprint 12 반영) |
-| 버전 | **v1.3** |
+| 진행상태 | 작업중 (Sprint 13 Foundation 반영) |
+| 버전 | **v1.4** |
 | 최종 수정일 | 2026-04-19 |
 | State 클래스 | `AgentState` (TypedDict) |
 | 코드 위치 | `backend/app/dream_agent/states/agent_state.py` |
@@ -477,3 +477,4 @@ response_node:
 | v1.0 | 2026-04-01 | 도윤 | 초기 작성. 현재 코드 기반 AgentState 명세 |
 | v1.1 | 2026-04-10 | 도윤 | §2.1 신설: Planning 산출물 하위 구조 (plan.visualization, planning_result.generation_trace, planning_result.tool_selection_reason). TodoItem에 agent 필드 추가 명시 |
 | **v1.3** | **2026-04-19** | **도윤 + Sprint 12** | **v2 실사용 기준으로 §2 스키마 전면 갱신**. (1) `execution_progress` 필드 신규 — Sprint 12 HITL PM 구조의 핵심 영속화 필드(ExecutionProgress dataclass: phases, current_phase, completed_todos, status, paused_at_phase). (2) v2 코드 실사용 필드 정리(`structured_query`/`plan`/`execution_result`/`response` 단수형 4종). (3) v1 잔재 필드 deprecated 표시(`cognitive_result`/`planning_result`/`execution_results`/`todos`/`response_result`). (4) Sprint 13 예정 필드 명시(`user_id`/`conversation_id`/`turn_id`/`conversation_history`). (5) §3 Reader/Writer 매트릭스에 hitl_manager 컬럼 추가 — `plan`과 `execution_progress` Writer 갱신. |
+| **v1.4** | **2026-04-19** | **도윤 + Sprint 13 Foundation** | **Sprint 13 Foundation 지원 필드 준비** — Settings `.env` 7개 필드 추가 완료(`DEFAULT_USER_ID`, `MAX_CONCURRENT_TURNS_PER_USER`, `MAX_WS_CONNECTIONS_PER_USER`, `DEFAULT_HISTORY_LIMIT`, `MAX_HISTORY_LIMIT`, `TITLE_SOURCE`, `TITLE_MAX_LENGTH`). AgentState 신규 필드(`user_id`/`conversation_id`/`turn_id`/`conversation_history`/`history_limit`)는 I6 소단계에서 공식 도입 예정 — 테스트 기반(`history_injector.build_context_summary`) 이미 완료. `session_id`는 deprecated alias로 유지. Sprint 13 Foundation 41/41 pass로 AgentState 통합을 위한 외부 의존성 전부 준비됨. |

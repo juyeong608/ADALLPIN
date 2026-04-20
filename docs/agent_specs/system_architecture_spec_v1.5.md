@@ -4,14 +4,43 @@
 |------|------|
 | 담당자 | 도윤 |
 | 분류 | 개발 - AI 에이전트 |
-| 진행상태 | **검증 완료** (POC E2E + HITL PM 구조, Sprint 0~12) |
-| 버전 | **v1.6** |
+| 진행상태 | **검증 완료 + Sprint 13 Foundation 41/41 pass** (Sprint 0~12 전체, Sprint 13 5/12 Step) |
+| 버전 | **v1.7** |
 | 최종 수정일 | 2026-04-19 |
-| 이전 버전 | v1.5 (2026-04-17) |
+| 이전 버전 | v1.6 (2026-04-19) |
 
 ---
 
-## 0. v1.6 요약 (What's New)
+## 0. v1.7 요약 (What's New)
+
+v1.6 → v1.7은 **Sprint 13 Foundation (T1~T5) 완료**를 반영.
+
+### v1.7 핵심 변경 (Sprint 13 Foundation)
+
+| 영역 | v1.6 | v1.7 |
+|---|---|---|
+| **ConnectionManager** | 계획 | ✅ 구현 (`backend/api_v2/connection_manager.py`) — WS 멀티플렉싱 fan-out + dead 자동 정리 |
+| **ConcurrencyManager** | 계획 | ✅ 구현 (`workflow_managers/concurrency_manager.py`) — 유저당 동시 실행 상한, `_reset_for_test` 네이밍 |
+| **thread_id 헬퍼** | 계획 | ✅ 구현 (`backend/api_v2/thread_id.py`) — `make_thread_id` / `parse_thread_id` |
+| **history_injector** | 계획 | ✅ 구현 (`cognitive/history_injector.py`) — tail slicing + MAX clip + 누락 필드 안전 |
+| **Settings 확장** | 계획 | ✅ 7개 필드 추가 (`DEFAULT_USER_ID`/`MAX_CONCURRENT_TURNS_PER_USER`/`MAX_WS_CONNECTIONS_PER_USER`/`DEFAULT_HISTORY_LIMIT`/`MAX_HISTORY_LIMIT`/`TITLE_SOURCE`/`TITLE_MAX_LENGTH`) + `.env.example` 동기화 |
+| **테스트 인프라** | 없음 | ✅ `backend/tests/` 공식 경로 정착 + `conftest.py` 공용 fixture |
+| **테스트 총량** | 0 | **41 케이스 (Unit 37 + Integration 4) / 0.25s / 3회 반복 안정** |
+
+### v1.7 남은 Sprint 13 작업 (통합 구현)
+
+| # | 작업 | 소단계 |
+|---|---|---|
+| I6 | AgentState 필드 추가 | 4 |
+| I7 | hitl_manager Queue 메서드 (wait_for_resume/signal_resume/cleanup_turn) | 6 |
+| I8 | cognitive_stage 통합 | 4 |
+| I9 | ws_hitl 전환 | 5 |
+| I10 | **ws_agent run_turn task 분리** (핵심) | 13 |
+| I11 | 대시보드 변경 | 10 |
+| I12 | Sprint 12 regression 12개 | 12 |
+| **총** | | **54 소단계** |
+
+### v1.6 요약 (Sprint 10~12, 참조)
 
 v1.5 → v1.6은 **Sprint 10~12의 Checkpointer 연결 + HITL PM 구조 확정**을 반영하고, **Sprint 13~15 로드맵**을 공식화.
 
@@ -1182,3 +1211,4 @@ HITL 모든 결정 확인        → 패턴 학습으로 자동 추천    → �
 | v1.4.1 | 2026-04-16 | 도윤 + Sprint 7~8 | Sprint 7: 50 쿼리 E2E 회귀 76% 통과. Sprint 8: stage 파일 분리 + builder 축약. |
 | **v1.5** | **2026-04-17** | **도윤 + Sprint 9** | **Sprint 9-1**: LLM 모델 gpt-4o → GPT-5.4 mini/nano 레이어별 분기 (비용 77%↓, 속도 22%↑). 3모델 비교 테스트(gpt-5/5.4-mini/5.4-nano × 단순/복잡 10쿼리) 기반 선정. client.py에 `max_completion_tokens` GPT-5+ 호환 추가. <br>**Sprint 9-2**: Planning 3계층 프롬프트 도입 (단일 13KB → Stage1 팀/Stage2 Agent/Stage3 Todo 분리). 복잡 쿼리 통과율 4/5 → 5/5. 기존 planning.yaml → planning_legacy.yaml 보존. |
 | **v1.6** | **2026-04-19** | **도윤 + Sprint 10~12** | **Sprint 10~11**: AsyncPostgresSaver 연결 — Checkpointer 정식 사용, `thread_id`로 interrupt resume. <br>**Sprint 12**: HITL Manager를 **PM/HITL Layer**로 승격. Executor는 Phase 단위 실행자(`execute_phase`)로 단순화. `hitl.should_continue()` 루프, `ExecutionProgress` Checkpoint 영속화, Cascade 무효화(`todo_manager.calculate_cascade`), interrupt 분기(plan_review/execution_pause), 자동 우회(cognitive/planning 중 pause → plan_review 자동 approve), WebSocket 이중 채널(/ws/agent + /ws/hitl). `AgentState.execution_progress` 추가. <br>**Sprint 13~15 로드맵 추가**: 13(Session/Thread 재설계 ~6h), 14(HITL 고도화 ~13h), 15(Memory 채팅 저장/불러오기 ~15h). Feedback/Learning은 범위 밖. |
+| **v1.7** | **2026-04-19** | **도윤 + Sprint 13 Foundation** | **Sprint 13 Foundation (T1~T5) 완료 — 41/41 pass**. (1) `ConnectionManager` — WS 멀티플렉싱 fan-out + dead 자동 정리(14 tests). (2) `ConcurrencyManager` — 유저당 동시 실행 상한(9). (3) `thread_id` make/parse(5). (4) `history_injector` — Cognitive 프롬프트 주입 헬퍼(7). (5) `Settings` 7개 필드 추가 + `.env.example` 동기화(6). DI 설계로 테스트 격리. 공식 테스트 경로 `backend/tests/` 정착. 남은 Sprint 13 작업: I6~I12(54 소단계). |
