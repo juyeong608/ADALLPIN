@@ -69,6 +69,24 @@ class Settings(BaseSettings):
     # === CORS ===
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000", "null", "*"]
 
+    # === Sprint 13 — 멀티플렉싱 / 동시성 / 대화 컨텍스트 ===
+    # 사용자 식별 (Sprint 16+ 실제 로그인 전까지 "demo" 고정)
+    DEFAULT_USER_ID: str = "demo"
+
+    # 유저당 동시 실행 쿼리 상한 (ConcurrencyManager)
+    MAX_CONCURRENT_TURNS_PER_USER: int = 3
+
+    # 유저당 WebSocket 연결 상한 (ConnectionManager, 탭 다중 지원)
+    MAX_WS_CONNECTIONS_PER_USER: int = 5
+
+    # Cognitive에 주입할 과거 대화 기본/상한
+    DEFAULT_HISTORY_LIMIT: int = 3
+    MAX_HISTORY_LIMIT: int = 10
+
+    # 대화 제목 자동 생성 (Sprint 15 실사용)
+    TITLE_SOURCE: str = "first_query"     # first_query | summary_llm
+    TITLE_MAX_LENGTH: int = 15
+
 
 # Singleton
 settings = Settings()
