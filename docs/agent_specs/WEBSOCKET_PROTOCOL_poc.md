@@ -1,21 +1,23 @@
 # WebSocket Protocol Specification — ADALLPIN POC
 
-**Version**: 1.3 | **Date**: 2026-04-22 | **Status**: Active — POC
+**Version**: 2.0.1 | **Date**: 2026-04-22 | **Status**: Active — POC (v2 architecture)
+**기준 코드**: `backend/api_v2/ws_agent.py`, `backend/api_v2/ws_hitl.py`, `backend/api_v2/connection_manager.py`
 
-> **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
-> 기준 문서: [WEBSOCKET_PROTOCOL.md](WEBSOCKET_PROTOCOL.md) (v3.2)
+> **v2.0 Breaking Change**: v1.3까지는 `/ws/stream` + `/ws/hitl` 2채널에 `workflow_started`/`todo_started`/`todo_completed`/`todo_failed`/`step_preview`/`session_paused`/`memory_compressed`/`control_ack` 등 풍부한 이벤트 세트를 명세했다. 실제 구현은 **`/ws/agent` + `/ws/hitl`** 이름에 **더 축소된 이벤트 세트**로 수렴되었다. 본 문서는 **현재 구현된 이벤트만 포함**하고, 미구현은 ⚠️ Sprint 예정으로 표시한다.
+>
+> v1 레거시 이벤트(workflow_started/todo_started/todo_completed/todo_failed/session_paused/session_resumed/session_deleted/memory_compressed/control_ack 등)는 삭제되었다. 과거 기록은 Change Log 및 Git 히스토리 v1.3 참고.
 
 ---
 
 ## 목차
 
 1. [Overview — 멀티플렉싱 아키텍처](#1-overview--멀티플렉싱-아키텍처)
-2. [채널 1: 스트리밍 채널 (`ws/stream`)](#2-채널-1-스트리밍-채널-wsstream)
-3. [채널 2: HITL 제어 채널 (`ws/hitl`)](#3-채널-2-hitl-제어-채널-wshitl)
+2. [채널 1: `/ws/agent`](#2-채널-1-wsagent)
+3. [채널 2: `/ws/hitl`](#3-채널-2-wshitl)
 4. [공통 메시지 포맷](#4-공통-메시지-포맷)
-5. [스트리밍 채널 이벤트 상세](#5-스트리밍-채널-이벤트-상세)
-6. [HITL 채널 이벤트 상세](#6-hitl-채널-이벤트-상세)
-7. [연결 관리 및 재연결](#7-연결-관리-및-재연결)
+5. [Agent 채널 이벤트 상세](#5-agent-채널-이벤트-상세)
+6. [HITL 채널 메시지 상세](#6-hitl-채널-메시지-상세)
+7. [연결 관리](#7-연결-관리)
 8. [시나리오](#8-시나리오)
 9. [백엔드 구현](#9-백엔드-구현)
 10. [프론트엔드 통합](#10-프론트엔드-통합)
@@ -25,29 +27,17 @@
 
 ## 1. Overview — 멀티플렉싱 아키텍처
 
-### 1.1 기존 vs POC 구조
+### 1.1 엔드포인트
 
-```
-기존 (v3.2): 세션당 2개 WebSocket
-  ws/stream/{session_id}  ← 채팅 N개 = WebSocket 2N개
-  ws/hitl/{session_id}    ← 브라우저 한도(6) 초과 위험
+| 채널 | 엔드포인트 | 방향 |
+|------|-----------|------|
+| Agent 이벤트 | `ws://host/ws/agent?user_id={id}` | Server → Client (주) |
+| HITL 제어 | `ws://host/ws/hitl?user_id={id}` | 양방향 |
 
-POC: AE당 2개 고정 (멀티플렉싱)
-  ws/stream?user_id={uuid}  ← AE당 1개, 모든 세션 이벤트 수신
-  ws/hitl?user_id={uuid}    ← AE당 1개, 모든 세션 HITL 수신
-  → 채팅 100개여도 WebSocket 2개
-```
+- `user_id`는 Query 파라미터. 현재 기본값 `"demo"` (`Settings.DEFAULT_USER_ID`).
+- URL에 `session_id`/`thread_id` 없음 — 메시지 내부의 `session_id`/`thread_id`로 FE가 라우팅한다.
 
-> **구독 전략: 전략 B (전체 구독)**
->
-> 멀티플렉싱 구조상 AE가 WS에 연결하면 자동으로 **해당 AE의 모든 채팅방 이벤트**를 수신한다.
-> 명시적 subscribe/unsubscribe 프로토콜 없음 — user_id 기반으로 서버가 자동 라우팅한다.
->
-> - **장점**: 방 전환 시 메시지 유실 없음, 별도 구독 관리 로직 불필요
-> - **단점**: 방이 많으면 서버 부하 증가 (POC에서는 채팅방 수가 적어 무시 가능)
-> - **대안 (미채택)**: 전략 A(현재 방만 구독)는 방 전환 시 이전 방의 이벤트를 놓칠 수 있어 REST 보충 로직이 필요함 → POC에서 제외
-
-### 1.2 멀티플렉싱 원리
+### 1.2 멀티플렉싱 원리 (user_id 기반 fan-out)
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -55,7 +45,7 @@ POC: AE당 2개 고정 (멀티플렉싱)
 │                                                                 │
 │  ┌────────────┐ ┌────────────┐ ┌────────────┐                  │
 │  │  채팅방 A   │ │  채팅방 B   │ │  채팅방 C   │                  │
-│  │ session_001│ │ session_002│ │ session_003│                  │
+│  │ thread_A   │ │ thread_B   │ │ thread_C   │                  │
 │  └─────┬──────┘ └─────┬──────┘ └─────┬──────┘                  │
 │        └──────────────┼──────────────┘                          │
 │                       │                                         │
@@ -63,158 +53,110 @@ POC: AE당 2개 고정 (멀티플렉싱)
 │         │   메시지 라우터 (FE)        │                          │
 │         │   msg.session_id로 분배     │                          │
 │         └─────────────┬──────────────┘                          │
-│                       │                                         │
-│     ws/stream (1개)   │   ws/hitl (1개)                         │
+│     /ws/agent (n개)   │   /ws/hitl (n개)                        │
 └───────────────────────┼─────────────────────────────────────────┘
                         │
 ┌───────────────────────┼─────────────────────────────────────────┐
 │                       │              Backend                     │
 │         ┌─────────────▼──────────────┐                          │
-│         │   ConnectionManager         │                          │
-│         │   user_connections:         │                          │
-│         │     Dict[user_id, WS]      │                          │
+│         │  ConnectionManager          │                          │
+│         │  Dict[user_id, list[WS]]    │  ← fan-out broadcast     │
 │         └─────────────┬──────────────┘                          │
 │                       │                                         │
 │    ┌──────────────────┼──────────────────┐                      │
-│    │                  │                  │                      │
 │    ▼                  ▼                  ▼                      │
 │  LangGraph          LangGraph          LangGraph               │
-│  session_001        session_002        session_003              │
+│  thread_A           thread_B           thread_C                │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### 1.3 엔드포인트
-
-| 채널 | 엔드포인트 | 방향 |
-|------|-----------|------|
-| 스트리밍 | `ws://host/ws/stream?user_id={uuid}` | Server → Client (주) |
-| HITL | `ws://host/ws/hitl?user_id={uuid}` | 양방향 |
-
-> URL에 `session_id` 없음 — 메시지 내부 `session_id`로 라우팅.
+연결 상한은 `MAX_WS_CONNECTIONS_PER_USER = 5` (Settings). 초과 시 가장 오래된 연결 닫음.
 
 ---
 
-## 2. 채널 1: 스트리밍 채널 (`ws/stream`)
+## 2. 채널 1: `/ws/agent`
 
 ### 2.1 연결
 
 ```
-ws://host/ws/stream?user_id=550e8400-e29b-41d4-a716-446655440000
+ws://host/ws/agent?user_id=demo
 ```
 
-연결 후 auth 메시지 전송 (§11 참조).
+연결 시 서버가 `connected` 이벤트를 1회 송신하며 부가 인증 메시지는 현재 없다 (⚠️ JWT는 Sprint 14 예정).
 
-### 2.2 Heartbeat
+### 2.2 Client → Server 메시지
 
-```json
-// Server → Client (30초 간격)
-{ "type": "ping", "timestamp": "2026-04-06T10:00:30Z" }
+| type | data | 설명 |
+|------|------|------|
+| `query` | `{text: str, thread_id?: str}` | 자연어 쿼리 — agent 실행 트리거 |
+| `ping` | — | heartbeat (서버 `pong`으로 응답) |
 
-// Client → Server
-{ "type": "pong", "timestamp": "2026-04-06T10:00:30Z" }
-```
+> ⚠️ **Sprint 14 예정**: `control_pause` / `control_resume` / `control_cancel` / `control_skip` 등 명시적 제어 명령은 현재 `/ws/hitl`에서 `pause`/`resume` 메시지로만 지원된다. agent 채널에는 없음.
 
-> 멀티플렉싱이므로 session_id 불필요 — 연결 자체가 AE 단위.
+### 2.3 Server → Client 이벤트 (현재 구현)
 
-### 2.3 제어 명령 (Client → Server)
+| type | 발생 시점 | 주요 data |
+|------|---------|---------|
+| `connected` | 연결 직후 1회 | `{session_id, user_id}` |
+| `layer_start` | 각 레이어 진입 | `{layer}` |
+| `layer_complete` | 각 레이어 완료 | `{layer, output}` |
+| `todo_start` | Phase 내 Todo 실행 시작 | `{todo_id, tool, agent, task_type}` |
+| `todo_complete` | Todo 실행 완료 | `{todo_id, tool, status, data_summary}` |
+| `progress` | Phase 완료마다 | `{completed, total, percent, phase, phases_total}` |
+| `complete` | 전체 workflow 성공 종료 | `{response: ResponsePayload}` |
+| `error` | 예외 또는 halt | `{code, message, details?}` |
+| `pong` | `ping`에 대한 응답 | — |
 
-```json
-// 일시정지 (사용자가 pause 버튼 클릭)
-{ "type": "control_pause", "session_id": "session_001", "data": { "reason": "중간 결과 확인" } }
-
-// 재개
-{ "type": "control_resume", "session_id": "session_001", "data": {} }
-
-// 취소
-{ "type": "control_cancel", "session_id": "session_001", "data": { "reason": "사용자 취소" } }
-
-// Todo 건너뜀
-{ "type": "control_skip", "session_id": "session_001", "data": { "todo_id": "todo_003", "reason": "불필요" } }
-```
-
-> POC 제외: `control_retry` (재시도 미지원)
-
-**제어 명령 서버 사이드 검증:**
-
-| 명령 | 허용 조건 | 에러 |
-|------|-----------|------|
-| `control_pause` | 세션 status = `running` | `SESSION_INVALID_STATE` |
-| `control_resume` | 세션 status = `paused` | `SESSION_INVALID_STATE` |
-| `control_cancel` | 세션 status ∈ {created, running, paused} | `SESSION_INVALID_STATE` |
-| `control_skip` | todo.status ∈ {pending, blocked, needs_approval} | `EXECUTION_INVALID_STATE` |
-
-**pause 시 동작:**
-1. 현재 실행 중인 Todo가 완료될 때까지 대기 (즉시 중단 아님)
-2. 완료 후 다음 Todo 실행을 보류
-3. SessionStatus → `paused`, PlanStatus → `paused`
-4. 사용자에게 현재까지의 step_preview + 중간 결과 표시
-5. `control_resume` 수신 시 다음 Todo부터 이어서 실행
-
-### 2.4 화면 컨텍스트 전달 (Client → Server)
-
-> 화면의 버튼 클릭이 채팅을 열고 컨텍스트를 자동 전달하는 구조.
-> 일반 채팅 메시지(`send_message`)와 별도 타입으로 분리 — cognitive_node에서 별도 핸들러로 처리.
-
-```json
-{
-  "type": "screen_context",
-  "session_id": "session_001",
-  "data": {
-    "from_screen": "소재분석",
-    "action": "소재_교체_요청",
-    "target": "M-04",
-    "context_data": {
-      "campaign_id": "camp_001",
-      "creative_id": "cr_042",
-      "current_ctr": 1.2,
-      "period": "2026-03-01~2026-03-31"
-    },
-    "client": "블루밤글로우",
-    "user": "김대한"
-  }
-}
-```
-
-**필드 설명:**
-
-| 필드 | 타입 | 필수 | 설명 |
-|------|------|------|------|
-| `from_screen` | string | O | 트리거한 화면 ("소재분석", "대시보드", "트렌드분석", "비용최적화", "리포트") |
-| `action` | string | O | 수행 요청 ("소재_교체_요청", "리포트_생성", "AI_소재_생성_시작" 등) |
-| `target` | string | X | 대상 ID (소재 ID, 캠페인 ID 등) |
-| `context_data` | object | O | 화면별 맥락 정보 (캠페인/소재/기간 등) |
-| `client` | string | O | 광고주명 |
-| `user` | string | O | AE 이름 |
-
-**처리 흐름:**
-1. FE: 화면 버튼 클릭 → 채팅 패널 열림 + `screen_context` 메시지 전송
-2. BE: cognitive_node가 `user_input` + `screen_context`를 함께 받아 의도 해석
-3. BE: `screen_context.action`과 `context_data`를 기반으로 적합한 에이전트/시나리오 선택
+> ⚠️ **미구현 (Sprint 14~15 예정)**: `workflow_started`, `todo_failed` (현재는 `error`로 통합), `step_preview` (Tool별 미리보기 카드), `session_paused`/`session_resumed`/`session_deleted`, `memory_compressed`, `control_ack`, `token_stream` (response LLM 토큰 스트리밍).
 
 ---
 
-## 3. 채널 2: HITL 제어 채널 (`ws/hitl`)
+## 3. 채널 2: `/ws/hitl`
 
 ### 3.1 연결
 
 ```
-ws://host/ws/hitl?user_id=550e8400-e29b-41d4-a716-446655440000
+ws://host/ws/hitl?user_id=demo
 ```
 
-### 3.2 HITL 멀티세션 큐잉
+### 3.2 Client → Server 메시지
+
+| type | data | 설명 |
+|------|------|------|
+| `hitl_response` | `{request_id, action: "approve"\|"reject"\|"modify", value?, comment?}` | Plan 승인/거부/수정 응답 (interrupt resume) |
+| `todo_modify` | `{request_id, todo_id, changes}` | Todo 수정 요청 |
+| `todo_delete` | `{request_id, todo_id}` | Todo 삭제 |
+| `todo_add` | `{request_id, new_todo}` | Todo 추가 |
+| `pause` | `{session_id}` | 사용자 pause 요청 |
+| `resume` | `{session_id}` | 재개 요청 |
+| `ping` | — | heartbeat |
+
+### 3.3 Server → Client 이벤트
+
+| type | data | 설명 |
+|------|------|------|
+| `connected` | `{channel: "hitl", user_id}` | 연결 직후 1회 |
+| `hitl_ack` | `{request_id, action, accepted: bool}` | Client → Server 메시지 처리 결과 |
+| `pong` | — | ping 응답 |
+| `error` | `{message}` | 오류 |
+
+> ⚠️ **미구현 (Sprint 14 예정)**: `hitl_plan_review`/`hitl_approval_request`/`hitl_clarification_request`/`hitl_input_request` 서버 → 클라이언트 HITL 요청 이벤트는 현재 없다. 대신 `/ws/agent`에서 `interrupt()`가 발생하면 LangGraph 내부 상태에서 `graph_state.tasks[0].interrupts[0].value`를 조회하여 `plan_review` 또는 `execution_pause` payload를 얻는다. 이 통지 이벤트의 WebSocket 정식화는 Sprint 14 예정.
+
+### 3.4 현재 HITL 흐름
 
 ```
-AE가 채팅 3개를 동시에 실행 중일 때,
-여러 세션에서 HITL 요청이 동시에 발생할 수 있다.
-
-서버는 priority 순으로 큐잉하여 하나씩 FE에 전달:
-  1. urgent (0) → 즉시 전달
-  2. high (1)
-  3. medium (2)
-  4. low (3)
-
-같은 priority면 requested_at 순 (먼저 요청된 것 우선).
-FE는 현재 표시 중인 HITL이 있으면 다음 요청을 큐에 보관.
+/ws/agent 에서 astream 중 __interrupt__ 감지
+  ↓
+agent_v2 핸들러가 graph_state.tasks[0].interrupts[0].value 추출
+  ↓
+서버가 FE에 통지 (현재는 /ws/agent 상에서 interrupt 관련 데이터 포함한
+                 layer_complete 또는 별도 통지 방식 — Sprint 14 정식화 예정)
+  ↓
+사용자가 /ws/hitl → hitl_response 송신
+  ↓
+ws_hitl 핸들러가 agent.astream(LGCommand(resume=...), config)로 재개
+  ↓
+/ws/agent 에서 다음 이벤트 재개
 ```
 
 ---
@@ -224,1527 +166,731 @@ FE는 현재 표시 중인 HITL이 있으면 다음 요청을 큐에 보관.
 ```typescript
 interface BaseMessage {
   type:        string;       // 이벤트 타입
-  session_id:  string;       // ★ 어떤 채팅방의 이벤트인지 (멀티플렉싱 핵심)
-  message_id?: string;       // 스트리밍 채널만 — 재연결 resume에 활용
-  timestamp:   string;       // ISO 8601
+  session_id?: string;       // thread_id와 동일 값 (멀티플렉싱 라우팅 키)
+  timestamp?:  string;       // ISO 8601
   data?:       any;
 }
 ```
 
-> 모든 메시지에 `session_id` 필수 — FE 메시지 라우터가 이 값으로 해당 채팅방에 분배.
+- 모든 서버 → 클라이언트 이벤트에 `session_id` 포함 (FE 라우팅용).
+- `timestamp`는 `datetime.now(timezone.utc).isoformat()` 형식.
 
 ---
 
-## 5. 스트리밍 채널 이벤트 상세
+## 5. Agent 채널 이벤트 상세
 
-### 5.1 Pipeline 이벤트
-
-#### workflow_started
+### 5.1 `connected`
 
 ```json
 {
-  "type": "workflow_started",
-  "session_id": "session_001",
-  "message_id": "sess001_1",
-  "timestamp": "2026-04-06T10:00:00Z",
-  "data": {
-    "user_input": "네이버 트렌드 분석해줘",
-    "client_id": "550e8400-e29b-41d4-a716-446655440000"
-  }
+  "type": "connected",
+  "session_id": "thread_abc123",
+  "user_id": "demo",
+  "timestamp": "2026-04-22T10:00:00Z"
 }
 ```
 
-#### layer_start / layer_complete
+### 5.2 `layer_start` / `layer_complete`
 
 ```json
 {
   "type": "layer_start",
-  "session_id": "session_001",
-  "message_id": "sess001_2",
-  "timestamp": "2026-04-06T10:00:01Z",
-  "data": {
-    "layer": "cognitive",
-    "description": "의도 분석 시작"
-  }
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:00:01Z",
+  "data": { "layer": "cognitive" }
 }
 ```
 
 ```json
 {
   "type": "layer_complete",
-  "session_id": "session_001",
-  "message_id": "sess001_3",
-  "timestamp": "2026-04-06T10:00:02Z",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:00:02Z",
   "data": {
     "layer": "cognitive",
-    "result": {
-      "agent": "collection_agent",
-      "category": "sentiment_analysis",
-      "confidence": 0.92,
-      "reclassification_count": 0,
-      "validation_passed": true,
-      "requires_clarification": false
-    },
-    "duration_ms": 1200,
-    "next_layer": "planning"
+    "output": {
+      "structured_query": {
+        "targets": { "brand": "블루밍글로우", "source": "naver" },
+        "goal": { "type": "answer", "output_format": "text", "depth": "brief" },
+        "tasks": [{ "id": "sentiment_analysis", "priority": 1 }],
+        "meta": { "confidence": 0.92, "ambiguity": { "is_ambiguous": false } }
+      }
+    }
   }
 }
 ```
 
-> **`layer_complete` payload 확장 (v1.3, Cognitive/Planning V3 반영):**
->
-> | Layer | `result` 추가 필드 | 의미 |
-> |---|---|---|
-> | `cognitive` | `category` | 15종 도메인 특화 카테고리 (DM §5.1) |
-> | `cognitive` | `reclassification_count` | 0~2 — validator 실패로 재분류한 횟수 |
-> | `cognitive` | `validation_passed` | validator 3종 통과 여부 |
-> | `cognitive` | `requires_clarification` | true면 `next_layer: "response"` (Planning 스킵) |
-> | `cognitive` | `clarification_rule_id` | 모호성 규칙 ID (7개 중) — requires_clarification=true일 때만 |
-> | `planning` | `generation_trace.step1_macro` | 큰 단위 작업 리스트 요약 |
-> | `planning` | `generation_trace.step2_todos_count` | 분해된 Todo 개수 |
-> | `planning` | `generation_trace.validation.retries` | 재생성 횟수 (0~2) |
-> | `planning` | `generation_trace.validation.failures` | 실패한 검증 종류 목록 |
->
-> FE는 이 확장 필드를 "Layer Inspector" 패널에서 디버그 뷰로 노출 가능.
+`layer`가 `"planning"`인 경우 `output.plan` (Plan 전체 dict), `"execution"`인 경우 `output.execution_result`, `"response"`인 경우 `output.response`가 들어간다. 상세 스키마는 DATA_MODELS_poc v2.0 참조.
 
-#### plan_generated / plan_approved
+### 5.3 `todo_start` / `todo_complete`
 
 ```json
 {
-  "type": "plan_generated",
-  "session_id": "session_001",
-  "message_id": "sess001_4",
-  "timestamp": "2026-04-06T10:00:03Z",
-  "data": {
-    "plan_id": "plan_uuid_001",
-    "version": 1,
-    "status": "pending_approval",
-    "todos": [
-      { "id": "todo_001", "agent": "collection_agent",    "task": "네이버 데이터 수집", "tool": "naver_collector",    "status": "pending", "priority": 1, "depends_on": [] },
-      { "id": "todo_002", "agent": "preprocessing_agent", "task": "텍스트 전처리",     "tool": "text_preprocessor",  "status": "pending", "priority": 2, "depends_on": ["todo_001"] },
-      { "id": "todo_003", "agent": "analysis_agent",      "task": "키워드 추출",       "tool": "keyword_extractor",  "status": "pending", "priority": 3, "depends_on": ["todo_002"] },
-      { "id": "todo_004", "agent": "analysis_agent",      "task": "트렌드 분석",       "tool": "trend_detector",     "status": "pending", "priority": 4, "depends_on": ["todo_003"] },
-      { "id": "todo_005", "agent": "analysis_agent",      "task": "인사이트 도출",     "tool": "insight_extractor",  "status": "pending", "priority": 5, "depends_on": ["todo_004"] }
-    ],
-    "dependency_graph": {
-      "todo_001": [], "todo_002": ["todo_001"], "todo_003": ["todo_002"],
-      "todo_004": ["todo_003"], "todo_005": ["todo_004"]
-    },
-    "estimated_duration_sec": 120
-  }
-}
-```
-
-> **변경 사항 (v1.2):**
-> - `plan.strategy` 필드 제거 — Execution Layer가 매 Step마다 DAG로 자동 결정 (DM §2.6)
-> - `todo.agent` 필드 추가 — 7개 실행 에이전트 중 하나 (DM §6.1)
-> - `todo.layer` / `retry_count` / `max_retries` 제거 — POC는 재시도 미지원 (DM §6.1)
-
-#### plan_approved
-
-```json
-{
-  "type": "plan_approved",
-  "session_id": "session_001",
-  "message_id": "sess001_5",
-  "timestamp": "2026-04-06T10:00:05Z",
-  "data": {
-    "plan_id": "plan_uuid_001",
-    "approved_by": "user"
-  }
-}
-```
-
-### 5.2 Execution 이벤트
-
-#### todo_started / todo_completed / todo_failed
-
-```json
-{
-  "type": "todo_started",
-  "session_id": "session_001",
-  "message_id": "sess001_6",
-  "timestamp": "2026-04-06T10:00:10Z",
+  "type": "todo_start",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:00:10Z",
   "data": {
     "todo_id": "todo_001",
+    "task_type": "data_collection",
     "agent": "collection_agent",
-    "task": "네이버 데이터 수집",
-    "tool": "naver_collector",
-    "status": "in_progress",
-    "estimated_duration_sec": 30
+    "tool": "naver_collector"
   }
 }
 ```
 
 ```json
 {
-  "type": "todo_completed",
-  "session_id": "session_001",
-  "message_id": "sess001_7",
-  "timestamp": "2026-04-06T10:00:40Z",
+  "type": "todo_complete",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:00:40Z",
   "data": {
     "todo_id": "todo_001",
-    "task": "네이버 데이터 수집",
+    "tool": "naver_collector",
     "status": "completed",
-    "result_summary": { "collected_count": 142, "period": "30d" },
-    "duration_ms": 30000,
-    "next_todos": ["todo_002"]
+    "is_mock": false,
+    "duration_ms": 30000
   }
 }
 ```
+
+### 5.4 `progress`
+
+Phase 완료마다 1회.
 
 ```json
 {
-  "type": "todo_failed",
-  "session_id": "session_001",
-  "message_id": "sess001_err",
-  "timestamp": "2026-04-06T10:00:45Z",
+  "type": "progress",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:00:45Z",
   "data": {
-    "todo_id": "todo_001",
-    "task": "네이버 데이터 수집",
-    "status": "failed",
-    "error": {
-      "code": "TOOL_TIMEOUT",
-      "message": "네이버 API 응답 시간 초과"
-    }
+    "completed": 2,
+    "total": 5,
+    "percent": 40,
+    "phase": 2,
+    "phases_total": 4
   }
 }
 ```
 
-> POC: `retry_count`/`max_retries` 없음 — failed는 즉시 final.
+### 5.5 `complete`
 
-### 5.3 Step Preview 이벤트 ★ POC 신규
-
-```json
-{
-  "type": "step_preview",
-  "session_id": "session_001",
-  "message_id": "sess001_8",
-  "timestamp": "2026-04-06T10:00:41Z",
-  "data": {
-    "todo_id": "todo_001",
-    "tool": "naver_collector",
-    "group": "수집",
-    "step_index": 0,
-    "total_steps": 5,
-    "preview_type": "data_sample",
-    "title": "네이버 데이터 수집 완료",
-    "summary": "142건 수집, 최근 30일",
-    "data": {
-      "count": 142,
-      "sample": [
-        { "title": "여름 쿨링 제품 트렌드", "url": "https://...", "date": "2026-04-05" },
-        { "title": "반려동물 쿨링매트 인기", "url": "https://...", "date": "2026-04-04" },
-        { "title": "쿨링펫 신제품 출시 반응", "url": "https://...", "date": "2026-04-03" }
-      ],
-      "period": "30d"
-    }
-  }
-}
-```
-
-> `step_preview`는 `todo_completed` 직후에 전송된다.
-> FE는 이 이벤트를 받으면 해당 채팅방에 미리보기 카드를 렌더링한다.
-
-**Tool별 step_preview 예시:**
-
-```json
-// keyword_extractor 완료 후
-{
-  "type": "step_preview",
-  "session_id": "session_001",
-  "data": {
-    "tool": "keyword_extractor",
-    "group": "ML",
-    "step_index": 2,
-    "total_steps": 5,
-    "preview_type": "text",
-    "title": "키워드 추출 완료",
-    "summary": "상위 키워드 10개 추출",
-    "data": {
-      "keywords": ["쿨링매트", "반려동물", "여름", "CPC", "전환율",
-                    "네이버쇼핑", "쿨링젤", "펫케어", "할인", "신제품"],
-      "count": 10
-    }
-  }
-}
-```
-
-```json
-// ad_image_generator 완료 후
-{
-  "type": "step_preview",
-  "session_id": "session_002",
-  "data": {
-    "tool": "ad_image_generator",
-    "group": "이미지",
-    "step_index": 1,
-    "total_steps": 2,
-    "preview_type": "image",
-    "title": "광고 이미지 생성 완료",
-    "summary": "2장 생성",
-    "data": {
-      "images": [
-        { "url": "/api/v1/files/session_002/img_001.png", "width": 1080, "height": 1080 },
-        { "url": "/api/v1/files/session_002/img_002.png", "width": 1200, "height": 628 }
-      ],
-      "count": 2
-    }
-  }
-}
-```
-
-### 5.4 LLM Token 스트리밍
-
-```json
-{
-  "type": "token_stream",
-  "session_id": "session_001",
-  "message_id": "sess001_20",
-  "timestamp": "2026-04-06T10:01:30Z",
-  "data": {
-    "token": "네이버",
-    "accumulated_text": "네이버",
-    "layer": "response"
-  }
-}
-```
-
-### 5.5 완료/실패
-
-#### complete
+전체 workflow 성공 종료.
 
 ```json
 {
   "type": "complete",
-  "session_id": "session_001",
-  "message_id": "sess001_final",
-  "timestamp": "2026-04-06T10:02:00Z",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:02:00Z",
   "data": {
-    "status": "success",
     "response": {
-      "format": "mixed",
-      "text": "네이버 트렌드 분석 결과입니다...",
-      "summary": "쿨링매트 키워드 급상승, 전월 대비 142% 증가",
+      "format": "text",
+      "text": "블루밍글로우 리뷰 감성 분석 결과 — 긍정 60%, 중립 20%, 부정 20%",
+      "summary": "전반적으로 긍정 우세",
+      "next_actions": ["구체 키워드 분석", "부정 리뷰 원인 추정"],
       "attachments": [],
-      "step_previews": ["preview_001", "preview_002", "preview_003", "preview_004", "preview_005"]
-    },
-    "statistics": {
-      "total_todos": 5,
-      "completed": 5,
-      "failed": 0,
-      "execution_time_ms": 120000
+      "meta": {
+        "tools_used": ["naver_collector", "format_normalizer", "text_preprocessor", "sentiment_analyzer"],
+        "completed_todos": 4,
+        "total_duration_ms": 12700
+      }
     }
   }
 }
 ```
 
-> `step_previews`에 미리보기 ID 목록 포함 — FE가 스크롤 시 참조 가능.
-
-#### failed
-
-```json
-{
-  "type": "failed",
-  "session_id": "session_001",
-  "message_id": "sess001_fail",
-  "timestamp": "2026-04-06T10:01:00Z",
-  "data": {
-    "status": "failed",
-    "error": {
-      "code": "TOOL_TIMEOUT",
-      "message": "naver_collector 실행 시간 초과"
-    },
-    "partial_results": null
-  }
-}
-```
-
-### 5.6 Error (비치명적)
+### 5.6 `error`
 
 ```json
 {
   "type": "error",
-  "session_id": "session_001",
-  "message_id": "sess001_warn",
-  "timestamp": "2026-04-06T10:00:50Z",
+  "session_id": "thread_abc123",
+  "timestamp": "2026-04-22T10:01:00Z",
   "data": {
-    "code": "LLM_SERVICE_ERROR",
-    "message": "LLM 응답 지연 — 재시도 없이 진행"
+    "code": "E3004",
+    "message": "도구 실행 시간이 초과되었습니다.",
+    "details": { "todo_id": "todo_001", "timeout_sec": 300 },
+    "layer": "execution",
+    "todo_id": "todo_001"
   }
 }
 ```
 
-### 5.7 Session Paused / Resumed
+**ErrorCode 체계** — `backend/app/core/errors.py`의 `ErrorCode` enum(25종, E1xxx~E5xxx)이 공식 소스다. 5개 카테고리:
+
+| 카테고리 | 범위 | 대표 코드 |
+|---------|------|---------|
+| SESSION | E1xxx | SESSION_NOT_FOUND(E1001), SESSION_EXPIRED(E1002), SESSION_INVALID_STATE(E1003), SESSION_LIMIT_EXCEEDED(E1004) |
+| LAYER | E2xxx | COGNITIVE_CLASSIFICATION_FAILED(E2001), COGNITIVE_AMBIGUOUS_INTENT(E2002), PLANNING_GENERATION_FAILED(E2101), PLANNING_VALIDATION_FAILED(E2102), PLANNING_CIRCULAR_DEPENDENCY(E2103), EXECUTION_FAILED(E2201), EXECUTION_TIMEOUT(E2202), RESPONSE_GENERATION_FAILED(E2301) |
+| EXECUTION(Tool) | E3xxx | TOOL_NOT_FOUND(E3001), TOOL_PARAMETER_INVALID(E3002), TOOL_EXECUTION_ERROR(E3003), TOOL_TIMEOUT(E3004), TOOL_EXTERNAL_API_ERROR(E3005) |
+| HITL | E4xxx | HITL_TIMEOUT(E4001), HITL_INVALID_ACTION(E4002), HITL_ALREADY_RESPONDED(E4003), HITL_CANCELLED(E4004) |
+| SYSTEM | E5xxx | DATABASE_ERROR(E5001), LLM_API_ERROR(E5002), INTERNAL_ERROR(E5003), VALIDATION_ERROR(E5004), RATE_LIMIT_EXCEEDED(E5005) |
+
+전체 25개 코드 목록과 한글 메시지 매핑은 [INTERFACE_CONTRACT_poc.md §7.3](INTERFACE_CONTRACT_poc.md#73-errorcode-25종) 참조.
+
+> ⚠️ **interrupt 관련 에러 코드는 아직 공식 enum에 추가되지 않았다**. 현재 Checkpoint 복원 실패 등은 `INTERNAL_ERROR`(E5003)로 전파되며, 전용 코드(INTERRUPT_RESUME_FAILED 등) 추가는 Sprint 14 HITL 고도화 시 검토.
+
+### 5.7 `pong`
 
 ```json
 {
-  "type": "session_paused",
-  "session_id": "session_001",
-  "message_id": "sess001_pause",
-  "timestamp": "2026-04-06T10:01:00Z",
-  "data": {
-    "reason": "중간 결과 확인",
-    "current_todo_id": "todo_003",
-    "completed_todos": ["todo_001", "todo_002"],
-    "step_previews_so_far": 2
-  }
+  "type": "pong",
+  "timestamp": "2026-04-22T10:00:30Z"
 }
 ```
-
-```json
-{
-  "type": "session_resumed",
-  "session_id": "session_001",
-  "message_id": "sess001_resume",
-  "timestamp": "2026-04-06T10:03:00Z",
-  "data": {
-    "next_todo_id": "todo_003"
-  }
-}
-```
-
-> pause 시 현재 실행 중인 Todo는 완료까지 진행한 후 정지.
-> resume 시 다음 대기 중인 Todo부터 실행 재개.
-
-### 5.8 Session Deleted ★ POC
-
-```json
-{
-  "type": "session_deleted",
-  "session_id": "session_001",
-  "message_id": "sess001_del",
-  "timestamp": "2026-04-06T10:05:00Z",
-  "data": {
-    "reason": "user_deleted"
-  }
-}
-```
-
-> 채팅방이 삭제되면 실행 중인 작업을 자동 취소하고 이 이벤트를 전송한다.
-> FE는 해당 session_id의 Redux store를 정리하고 채팅방 목록에서 제거한다.
-
-### 5.8 Control ACK
-
-```json
-{
-  "type": "control_ack",
-  "session_id": "session_001",
-  "message_id": "sess001_ack",
-  "timestamp": "2026-04-06T10:00:05Z",
-  "data": {
-    "command": "control_skip",
-    "success": true,
-    "todo_id": "todo_003",
-    "error": null
-  }
-}
-```
-
-### 5.9 메모리 압축 완료 이벤트 ★ POC 신규
-
-```json
-{
-  "type": "memory_compressed",
-  "session_id": "session_001",
-  "message_id": "sess001_mem",
-  "timestamp": "2026-04-06T10:02:05Z",
-  "data": {
-    "long_term_memory_id": "ltm_uuid_001",
-    "summary": "쿨링펫 네이버 트렌드 분석 — 쿨링매트 키워드 급상승, 전월 대비 142% 증가",
-    "key_insights": [
-      "쿨링매트 키워드가 전월 대비 142% 급상승",
-      "주요 채널: 네이버 블로그, 네이버 쇼핑",
-      "경쟁 키워드: 쿨링젤, 펫케어"
-    ]
-  }
-}
-```
-
-> 세션 완료 후 장기 기억 압축이 끝나면 전송. FE에서 "기억 저장됨" 토스트 표시.
 
 ---
 
-## 6. HITL 채널 이벤트 상세
+## 6. HITL 채널 메시지 상세
 
-### 6.1 Server → Client: HITL 요청
+### 6.1 Plan 승인/거부/수정 — `hitl_response`
 
-#### hitl_plan_review
+Client → Server:
 
 ```json
 {
-  "type": "hitl_plan_review",
-  "session_id": "session_001",
-  "timestamp": "2026-04-06T10:00:04Z",
+  "type": "hitl_response",
   "data": {
     "request_id": "hitl_uuid_001",
-    "type": "plan_review",
-    "title": "실행 계획을 검토해주세요.",
-    "description": "네이버 트렌드 분석을 위한 5단계 실행 계획입니다.",
-    "priority": "medium",
-    "plan": {
-      "plan_id": "plan_uuid_001",
-      "todos": [
-        { "id": "todo_001", "task": "네이버 데이터 수집", "tool": "naver_collector" },
-        { "id": "todo_002", "task": "텍스트 전처리", "tool": "text_preprocessor" },
-        { "id": "todo_003", "task": "키워드 추출", "tool": "keyword_extractor" },
-        { "id": "todo_004", "task": "트렌드 분석", "tool": "trend_detector" },
-        { "id": "todo_005", "task": "인사이트 도출", "tool": "insight_extractor" }
-      ],
-      "estimated_duration_sec": 120
-    },
-    "options": ["approve", "modify", "reject"],
-    "wait_minutes": 5
+    "action": "approve"
   }
 }
 ```
 
-#### hitl_approval_request
+Server → Client (ack):
 
 ```json
 {
-  "type": "hitl_approval_request",
-  "session_id": "session_002",
-  "timestamp": "2026-04-06T10:00:10Z",
+  "type": "hitl_ack",
+  "timestamp": "2026-04-22T10:00:05Z",
+  "data": {
+    "request_id": "hitl_uuid_001",
+    "action": "approve",
+    "accepted": true
+  }
+}
+```
+
+### 6.2 Todo 수정 — `todo_modify` / `todo_delete` / `todo_add`
+
+```json
+// 수정
+{
+  "type": "todo_modify",
   "data": {
     "request_id": "hitl_uuid_002",
-    "type": "approval",
-    "title": "이미지 생성 승인",
-    "description": "광고 이미지 2장을 생성합니다.",
-    "priority": "low",
-    "todo": {
-      "id": "todo_010",
-      "task": "광고 이미지 생성",
-      "tool": "ad_image_generator"
-    },
-    "options": ["approve", "skip", "reject"],
-    "wait_minutes": 5
+    "todo_id": "todo_003",
+    "changes": { "tool_params": { "period": "30d" } }
   }
 }
-```
 
-#### hitl_clarification_request
-
-```json
+// 삭제
 {
-  "type": "hitl_clarification_request",
-  "session_id": "session_003",
-  "timestamp": "2026-04-06T10:00:03Z",
+  "type": "todo_delete",
   "data": {
     "request_id": "hitl_uuid_003",
-    "type": "clarification",
-    "title": "분석 대상을 선택해주세요",
-    "description": "의도가 불명확하여 분석 대상을 확인합니다.",
-    "priority": "medium",
-    "input_type": "choice",
-    "options": ["네이버 트렌드", "유튜브 트렌드", "광고 성과", "이미지 생성"],
-    "original_input": "분석해줘",
-    "ambiguity": "분석 대상이 명시되지 않았습니다.",
-    "wait_minutes": 5
+    "todo_id": "todo_003"
   }
 }
-```
 
-> ※ `original_input`, `ambiguity`는 HITLRequest.data에서 flat하게 펼쳐짐 (data.data 중첩 방지)
-
-#### hitl_input_request
-
-```json
+// 추가
 {
-  "type": "hitl_input_request",
-  "session_id": "session_001",
-  "timestamp": "2026-04-06T10:00:15Z",
+  "type": "todo_add",
   "data": {
-    "request_id": "hitl_uuid_005",
-    "type": "input",
-    "title": "분석 기간을 선택해주세요",
-    "description": "분석할 기간을 선택하면 해당 기간의 데이터로 실행합니다.",
-    "priority": "low",
-    "input_type": "choice",
-    "options": ["7d", "30d", "90d"],
-    "field": "date_range",
-    "default_value": "30d",
-    "labels": { "7d": "최근 7일", "30d": "최근 30일", "90d": "최근 3개월" },
-    "wait_minutes": 5
-  }
-}
-```
-
-### 6.2 Client → Server: HITL 응답
-
-```json
-// Plan 승인
-{
-  "type": "hitl_plan_response",
-  "session_id": "session_001",
-  "data": {
-    "request_id": "hitl_uuid_001",
-    "action": "approve",
-    "comment": "계획 승인"
-  }
-}
-```
-
-```json
-// 명확화 응답
-{
-  "type": "hitl_clarification_response",
-  "session_id": "session_003",
-  "data": {
-    "request_id": "hitl_uuid_003",
-    "action": "approve",
-    "value": "네이버 트렌드"
-  }
-}
-```
-
-```json
-// 사용자 입력 응답
-{
-  "type": "hitl_input_response",
-  "session_id": "session_001",
-  "data": {
-    "request_id": "hitl_uuid_005",
-    "action": "approve",
-    "value": "30d"
-  }
-}
-```
-
-> clarification/input 응답의 `action: "approve"`는 "사용자가 요청된 정보를 제공함"을 의미한다.
-
-### 6.3 HITL 응답 ACK
-
-```json
-{
-  "type": "hitl_response_ack",
-  "session_id": "session_001",
-  "timestamp": "2026-04-06T10:01:00Z",
-  "data": {
-    "request_id": "hitl_uuid_001",
-    "action": "approve",
-    "success": true
-  }
-}
-```
-
-### 6.4 HITL 타임아웃
-
-```json
-{
-  "type": "hitl_timeout",
-  "session_id": "session_001",
-  "timestamp": "2026-04-06T10:05:00Z",
-  "data": {
-    "request_id": "hitl_uuid_001",
-    "default_action": "approve",
-    "wait_minutes": 5
-  }
-}
-```
-
----
-
-## 7. 연결 관리 및 재연결
-
-### 7.1 재연결 — 멀티세션 resume
-
-```
-기존: resume_from=msg_042 (단일 세션)
-
-POC (멀티플렉싱): 세션별 last_message_id를 복수 전달
-```
-
-```
-ws://host/ws/stream?user_id={uuid}
-  → auth 메시지 전송
-  → resume 메시지 전송:
-
-{
-  "type": "resume",
-  "data": {
-    "sessions": {
-      "session_001": "sess001_7",     // 이 세션은 msg_7까지 받음
-      "session_002": "sess002_3",     // 이 세션은 msg_3까지 받음
-      "session_003": null             // 이 세션은 아직 이벤트 못 받음
+    "request_id": "hitl_uuid_004",
+    "new_todo": {
+      "id": "todo_006",
+      "task_type": "keyword_extraction",
+      "tool": "keyword_extractor",
+      "depends_on": ["todo_002"]
     }
   }
 }
 ```
 
-> 서버는 각 세션별로 누락된 메시지를 재전송.
-> `null`이면 해당 세션의 모든 버퍼 메시지 전송.
+이들은 `hitl_manager.handle_todo_edit/delete/add()` → `todo_manager.calculate_cascade()`로 처리되며, 영향받는 downstream Todo의 `completed_todos`가 무효화된다 (Cascade 무효화). 서버는 `hitl_ack`으로 응답.
 
-### 7.2 Heartbeat 미응답
+### 6.3 Pause / Resume
 
+```json
+{ "type": "pause",  "data": { "session_id": "thread_abc123" } }
+{ "type": "resume", "data": { "session_id": "thread_abc123" } }
 ```
-pong 미수신 2회 연속 → 서버가 close(4408, "ping timeout")
-클라이언트 자동 재연결 (exponential backoff: 1s → 2s → 4s → 8s → max 30s)
+
+- `pause` 수신 → `hitl_manager.request_pause(session_id)` → 다음 Phase 직전 `execution_pause` interrupt 발생
+- `resume` 수신 → LangGraph `Command(resume={...})` 전달 → 다음 Phase 실행
+
+### 6.4 현재 interrupt payload (서버 내부)
+
+interrupt 이벤트는 `/ws/agent` astream 결과에서 `__interrupt__` 감지로 추출되며, FE 통지 방식은 Sprint 14에서 정식화 예정이다.
+
+**plan_review**:
+```python
+interrupt({
+    "type": "plan_review",
+    "plan": plan_dict,
+    "message": f"{len(plan.todos)}개 Todo 실행 계획이 생성되었습니다.",
+})
 ```
+
+**execution_pause**:
+```python
+interrupt({
+    "type": "execution_pause",
+    "progress": hitl.get_progress_snapshot(session_id),
+    # progress = { phases, current_phase, completed_todos, status, paused_at_phase }
+})
+```
+
+> ⚠️ **Sprint 14 예정**: `approval` / `clarification` / `input` interrupt 타입 확장.
+
+---
+
+## 7. 연결 관리
+
+### 7.1 Heartbeat
+
+| 메시지 | 주기 / 타임아웃 |
+|--------|----------------|
+| Client `ping` → Server `pong` | 현재 구현 |
+| Server `ping` → Client `pong` | ⚠️ 미구현 (FE 주도 heartbeat) |
+
+### 7.2 재연결
+
+현재 LangGraph Checkpointer는 AsyncPostgresSaver(Sprint 11)로 구현되어 있어, 동일 `thread_id`로 astream을 다시 호출하면 중단된 지점부터 재개된다. WebSocket 재연결 시 FE는 마지막 `thread_id`를 보존했다가 해당 `thread_id`로 resume.
+
+> ⚠️ **Sprint 14 예정**: `resume` 메시지 기반 멀티세션 message buffer 재전송 로직.
 
 ### 7.3 Close Codes
 
-| Code | 의미 | FE 대응 |
-|------|------|---------|
-| 1000 | 정상 종료 | — |
-| 4401 | Unauthorized (auth 5초 초과) | 로그인 페이지 이동 |
-| 4403 | Forbidden (JWT 무효) | 토큰 갱신 후 재연결 |
-| 4408 | Ping timeout | 자동 재연결 |
-| 4500 | Server error | 재연결 + 에러 표시 |
+현재 코드는 비정상 종료 시 WebSocket 표준 close code(1000/1011)를 사용한다.
+
+| Code | 의미 |
+|------|------|
+| 1000 | 정상 종료 |
+| 1011 | 서버 내부 오류 |
+
+> ⚠️ **Sprint 14 예정**: `4401`(auth timeout)/`4403`(invalid origin)/`4408`(ping timeout)/`4500`(server error) 등 커스텀 코드 도입.
 
 ---
 
 ## 8. 시나리오
 
-### 8.1 시나리오 A: 데이터 분석 (채팅 A에서)
+### 8.1 시나리오 A: 단순 분석 — "블루밍글로우 리뷰 감성 어때?"
 
 ```
-ws/stream (AE 공유):
+Client → /ws/agent  query { text: "블루밍글로우 리뷰 감성 어때?" }
 
-  workflow_started      { session_id: "session_001", ... }
-  layer_start           { session_id: "session_001", layer: "cognitive" }
-  layer_complete        { session_id: "session_001", layer: "cognitive", next: "planning" }
-  plan_generated        { session_id: "session_001", todos: [5개] }
+Server → Client (/ws/agent):
+  connected       { session_id: "thread_001", user_id: "demo" }
+  layer_start     { layer: "cognitive" }
+  layer_complete  { layer: "cognitive", output: { structured_query: {...} } }
+  layer_start     { layer: "planning" }
+  layer_complete  { layer: "planning", output: { plan: { todos: [4개] } } }
 
-ws/hitl (AE 공유):
+  ← interrupt("plan_review") 발생 → FE 모달 표시
 
-  hitl_plan_review      { session_id: "session_001", priority: "medium" }
-  ← hitl_plan_response  { session_id: "session_001", action: "approve" }
-  → hitl_response_ack   { session_id: "session_001", success: true }
+Client → /ws/hitl   hitl_response { request_id, action: "approve" }
+Server → /ws/hitl   hitl_ack      { request_id, accepted: true }
 
-ws/stream:
-
-  plan_approved         { session_id: "session_001" }
-  layer_start           { session_id: "session_001", layer: "execution" }
-  todo_started          { session_id: "session_001", tool: "naver_collector" }
-  todo_completed        { session_id: "session_001", tool: "naver_collector" }
-  step_preview          { session_id: "session_001", tool: "naver_collector", preview_type: "data_sample" }
-  todo_started          { session_id: "session_001", tool: "text_preprocessor" }
-  todo_completed        { session_id: "session_001" }
-  step_preview          { session_id: "session_001", tool: "text_preprocessor", preview_type: "statistics" }
-  ... (keyword_extractor, trend_detector, insight_extractor 동일 패턴)
-  layer_complete        { session_id: "session_001", layer: "execution" }
-  layer_start           { session_id: "session_001", layer: "response" }
-  token_stream × N      { session_id: "session_001" }
-  complete              { session_id: "session_001", step_previews: [5개] }
-  memory_compressed     { session_id: "session_001", summary: "..." }
+Server → /ws/agent (재개):
+  layer_start   { layer: "execution" }
+  todo_start    { todo_id: "todo_001", tool: "naver_collector" }
+  todo_complete { todo_id: "todo_001", status: "completed" }
+  progress      { completed: 1, total: 4, phase: 1, phases_total: 4 }
+  todo_start    { todo_id: "todo_002", tool: "format_normalizer" }
+  todo_complete ...
+  progress      { completed: 4, total: 4 }
+  layer_complete { layer: "execution", output: { execution_result: {...} } }
+  layer_start    { layer: "response" }
+  layer_complete { layer: "response", output: { response: {...} } }
+  complete       { response: { format: "text", text: "...", meta: {...} } }
 ```
 
-### 8.2 시나리오 B: 채팅 2개 동시 실행 (HITL 큐잉)
+### 8.2 시나리오 B: Cognitive 모호 — "분석해줘"
 
 ```
-AE가 채팅 A(데이터 분석)와 채팅 B(이미지 생성)를 동시 실행
+Client → /ws/agent  query { text: "분석해줘" }
 
-ws/stream:
-  workflow_started  { session_id: "session_001" }  // 채팅 A
-  workflow_started  { session_id: "session_002" }  // 채팅 B
-  ... (두 세션의 이벤트가 섞여서 도착 — FE가 session_id로 분배)
-
-ws/hitl:
-  // 두 세션에서 동시에 HITL 발생
-  hitl_plan_review       { session_id: "session_001", priority: "medium" }
-  hitl_approval_request  { session_id: "session_002", priority: "urgent" }
-
-  // FE: priority 기준으로 session_002(urgent)를 먼저 표시
-  // AE가 session_002 승인 → session_001 검토 순서로 처리
-```
-
-### 8.3 시나리오 C: Cognitive 모호 → Response 직행 (Planning 스킵) ★ v1.3
-
-```
-사용자 입력: "분석해줘" (브랜드/기간 모두 누락)
-
-ws/stream:
-
-  workflow_started    { session_id: "session_001", user_input: "분석해줘" }
-  layer_start         { session_id: "session_001", layer: "cognitive" }
-
-  // Cognitive V3 validator 3종 통과하지만 clarifier가 모호성 감지
-  layer_complete      {
-    session_id: "session_001",
+Server → /ws/agent:
+  connected       { session_id: "thread_002" }
+  layer_start     { layer: "cognitive" }
+  layer_complete  {
     layer: "cognitive",
-    result: {
-      category: "general_chat",
-      confidence: 0.40,
-      reclassification_count: 1,       // 1회 재분류 후 포기
-      validation_passed: true,
-      requires_clarification: true,
-      clarification_rule_id: "missing_target"   // 모호성 규칙 #1
-    },
-    next_layer: "response"             // ★ Planning 스킵
-  }
-
-  // Planning 단계 건너뛰고 바로 Response 진입
-  layer_start         { session_id: "session_001", layer: "response" }
-  token_stream × N    { session_id: "session_001", layer: "response" }
-  complete            {
-    session_id: "session_001",
-    response: {
-      format: "text",
-      text: "어떤 브랜드/제품의 리뷰를 어느 기간 동안 분석할까요?"
-    }
-  }
-```
-
-> **포인트:**
-> - `plan_generated` 이벤트 없음 (Planning 진입 안 함)
-> - `todo_started`/`todo_completed` 이벤트 없음 (Execution 진입 안 함)
-> - `memory_compressed` 이벤트 없음 (대화 1턴으로 종료, 다음 턴에서 새 입력으로 재시작)
-> - FE는 `next_layer: "response"` + `requires_clarification: true`를 보고 "명확화 질문 대화 턴"으로 렌더링
-
-### 8.4 시나리오 D: Planning validator 재생성 루프 (v1.3)
-
-```
-ws/stream:
-
-  layer_start         { session_id: "session_001", layer: "planning" }
-  layer_complete      {
-    session_id: "session_001",
-    layer: "planning",
-    result: {
-      generation_trace: {
-        step1_macro:       { steps: ["수집","전처리","분석","리포트"] },
-        step2_todos_count: 5,
-        validation: {
-          structural: true,
-          tool_validity: true,
-          dag: false,                       // 순환 의존성 발견
-          logical_order: true,
-          retries: 1,                       // 1회 재생성 후 통과
-          failures: ["dag_cycle_todo_003→todo_001"]
-        }
+    output: {
+      structured_query: {
+        targets: { brand: null },
+        tasks: [],                                   // ← 비어있음
+        meta: { confidence: 0.40,
+                ambiguity: { is_ambiguous: true,
+                             severity: "high",
+                             clarification_question: "어떤 브랜드를 분석할까요?" },
+                missing: ["target", "task_spec"] }
       }
-    },
-    next_layer: "execution"
-  }
-```
-
-### 8.5 시나리오 E: interrupt resume 실패 (v1.3)
-
-> Sprint 12 interrupt 구조에서 Checkpoint 복원 실패 시 FE에 에러 알림.
-
-```json
-{
-  "type": "error",
-  "session_id": "session_001",
-  "message_id": "sess001_intr_err",
-  "timestamp": "2026-04-19T10:00:00Z",
-  "data": {
-    "code": "INTERRUPT_RESUME_FAILED",
-    "message": "HITL 응답 수신 후 Checkpoint 복원에 실패했습니다.",
-    "details": {
-      "hitl_request_id": "hitl_uuid_001",
-      "stage": "plan_review",
-      "reason": "checkpoint_not_found"
     }
   }
-}
+  // Planning/Execution 스킵
+  layer_start     { layer: "response" }
+  layer_complete  { layer: "response",
+                    output: { response: {
+                      format: "text",
+                      text: "어떤 브랜드/제품의 리뷰를 어느 기간 동안 분석할까요?"
+                    } } }
+  complete        { response: { format: "text", ... } }
 ```
 
-| 에러 코드 | 의미 | FE 대응 |
-|----------|------|---------|
-| `INTERRUPT_RESUME_FAILED` | interrupt 응답 후 Checkpoint 복원 실패 | 토스트 알림 + 사용자에게 재시작 권유 |
-| `INTERRUPT_PAYLOAD_INVALID` | graph_state.tasks에서 interrupt payload 추출 실패 | 토스트 알림 + 모달 닫기 |
-| `INTERRUPT_TIMEOUT` | hitl 응답 wait_minutes 초과 | default_action 실행 (§6.4 hitl_timeout) |
+### 8.3 시나리오 C: Execution Pause / Resume
 
-> 에러 발생 시 연결은 유지되며, 사용자는 새 채팅을 시작하거나 기존 세션을 취소할 수 있다.
+```
+Server → /ws/agent:
+  layer_start     { layer: "execution" }
+  todo_complete   { todo_id: "todo_001" }
+  progress        { completed: 1, total: 4, phase: 1, phases_total: 4 }
+
+Client → /ws/hitl   pause { session_id: "thread_003" }
+Server → /ws/hitl   hitl_ack { action: "pause", accepted: true }
+
+  ← 다음 Phase 직전 interrupt("execution_pause") 발생
+
+Client → /ws/hitl   resume { session_id: "thread_003" }
+Server → /ws/hitl   hitl_ack { action: "resume", accepted: true }
+
+Server → /ws/agent (재개):
+  todo_start      { todo_id: "todo_002" }
+  ...
+```
+
+### 8.4 시나리오 D: Todo 수정 (Cascade 무효화)
+
+```
+interrupt("execution_pause") 상태에서:
+
+Client → /ws/hitl   todo_modify { todo_id: "todo_003",
+                                   changes: { tool_params: { period: "30d" } } }
+Server:
+  hitl_manager.handle_todo_edit → todo_manager.calculate_cascade
+  → completed_todos에서 todo_004, todo_005 invalidate
+  → phases 재구성
+Server → /ws/hitl   hitl_ack { request_id, accepted: true }
+
+Client → /ws/hitl   resume { session_id: ... }
+
+Server → /ws/agent (재개, todo_003부터 재실행):
+  todo_start      { todo_id: "todo_003" }
+  ...
+```
+
+### 8.5 시나리오 E: interrupt resume 실패
+
+```
+Client → /ws/hitl   hitl_response { request_id, action: "approve" }
+Server: LangGraph Command(resume) 호출 → Checkpoint 미발견
+
+Server → /ws/agent:
+  error {
+    code: "E5003",                    // INTERNAL_ERROR (현재 공식 코드)
+    message: "내부 서버 오류가 발생했습니다.",
+    details: {
+      hitl_request_id: "hitl_uuid_001",
+      stage: "plan_review",
+      reason: "checkpoint_not_found"
+    },
+    layer: "execution"
+  }
+```
+
+> ⚠️ interrupt resume 실패 전용 ErrorCode는 현재 미정의. 공식 enum 확장은 Sprint 14 예정.
 
 ---
 
 ## 9. 백엔드 구현
 
-### 9.1 ConnectionManager — User 기반
+### 9.1 ConnectionManager — user_id 기반 fan-out
 
 ```python
-from fastapi import WebSocket
-from typing import Dict, Optional
-import redis.asyncio as aioredis
-
+# backend/api_v2/connection_manager.py
 class ConnectionManager:
-    """멀티플렉싱 ConnectionManager — user_id 기반
+    _connections: dict[str, list[Any]] = {}   # user_id → list[WebSocket]
 
-    기존: session_id → Set[WebSocket]
-    POC: user_id → WebSocket (AE당 1개씩)
-    """
-    def __init__(self, redis_url: str = None):
-        self.stream_connections: Dict[str, WebSocket] = {}   # user_id → WS
-        self.hitl_connections: Dict[str, WebSocket] = {}     # user_id → WS
-        self.redis = aioredis.from_url(redis_url) if redis_url else None
+    async def connect(self, user_id: str, websocket):
+        self._connections.setdefault(user_id, []).append(websocket)
 
-    async def connect_stream(self, user_id: str, websocket: WebSocket):
-        # 기존 연결이 있으면 교체 (탭 전환 등)
-        old = self.stream_connections.get(user_id)
-        if old:
-            try:
-                await old.close(code=1000, reason="replaced")
-            except Exception:
-                pass
-        self.stream_connections[user_id] = websocket
+    async def disconnect(self, user_id: str, websocket):
+        if user_id in self._connections:
+            self._connections[user_id] = [
+                w for w in self._connections[user_id] if w is not websocket
+            ]
 
-    async def connect_hitl(self, user_id: str, websocket: WebSocket):
-        old = self.hitl_connections.get(user_id)
-        if old:
-            try:
-                await old.close(code=1000, reason="replaced")
-            except Exception:
-                pass
-        self.hitl_connections[user_id] = websocket
-
-    async def send_to_user_stream(self, user_id: str, message: dict):
-        """특정 AE의 stream 채널로 메시지 전송"""
-        ws = self.stream_connections.get(user_id)
-        if ws:
+    async def broadcast_to_user(self, user_id: str, message: dict):
+        dead = []
+        for ws in self._connections.get(user_id, []):
             try:
                 await ws.send_json(message)
             except Exception:
-                del self.stream_connections[user_id]
-
-    async def send_to_user_hitl(self, user_id: str, message: dict):
-        """특정 AE의 hitl 채널로 메시지 전송"""
-        ws = self.hitl_connections.get(user_id)
-        if ws:
-            try:
-                await ws.send_json(message)
-            except Exception:
-                del self.hitl_connections[user_id]
+                dead.append(ws)
+        for ws in dead:
+            await self.disconnect(user_id, ws)
 ```
 
-### 9.2 WebSocket 엔드포인트
+### 9.2 `/ws/agent` 핸들러 (골격)
 
 ```python
-from fastapi import WebSocket, WebSocketDisconnect, Query
-
-@router.websocket("/ws/stream")
-async def stream_endpoint(
-    websocket: WebSocket,
-    user_id: str = Query(...),
-):
+# backend/api_v2/ws_agent.py
+@router.websocket("/ws/agent")
+async def ws_agent(websocket: WebSocket, user_id: str = Query("demo")):
     await websocket.accept()
-
-    # 인증 (5초 내 auth 메시지 필수)
-    auth_result = await authenticate_ws(websocket, timeout=5)
-    if not auth_result:
-        await websocket.close(code=4401, reason="auth timeout")
-        return
-
-    await manager.connect_stream(user_id, websocket)
-
-    # resume 처리 (멀티세션)
-    try:
-        first_msg = await asyncio.wait_for(websocket.receive_json(), timeout=3)
-        if first_msg.get("type") == "resume":
-            await handle_resume(user_id, first_msg["data"]["sessions"], websocket)
-    except asyncio.TimeoutError:
-        pass  # resume 없으면 그냥 진행
+    await conn_manager.connect(user_id, websocket)
+    await websocket.send_json({
+        "type": "connected",
+        "session_id": None,
+        "user_id": user_id,
+        "timestamp": now_iso(),
+    })
 
     try:
         while True:
-            data = await websocket.receive_json()
-            await handle_stream_message(user_id, data, manager)
+            msg = await websocket.receive_json()
+            msg_type = msg.get("type")
+
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong", "timestamp": now_iso()})
+                continue
+
+            if msg_type == "query":
+                query_text = msg["text"]
+                thread_id = msg.get("thread_id") or make_thread_id(None, None)
+                await _run_agent(websocket, user_id, thread_id, query_text)
+
     except WebSocketDisconnect:
-        del manager.stream_connections[user_id]
+        await conn_manager.disconnect(user_id, websocket)
 
 
+async def _run_agent(websocket, user_id, thread_id, query_text):
+    initial_state = {
+        "session_id": thread_id,
+        "user_input": query_text,
+        "language": "ko",
+    }
+    config = {"configurable": {"thread_id": thread_id}}
+
+    try:
+        async for chunk in agent.astream(initial_state, config=config):
+            # LangGraph의 노드별 출력에서 layer_start/complete/todo 이벤트 유도
+            await _emit_events_from_chunk(websocket, thread_id, chunk)
+
+            if "__interrupt__" in chunk:
+                # FE에 interrupt 발생 통지 (현재 구현 상세는 코드 참조)
+                ...
+
+        await websocket.send_json({
+            "type": "complete",
+            "session_id": thread_id,
+            "timestamp": now_iso(),
+            "data": {"response": final_response_dict},
+        })
+    except Exception as e:
+        await websocket.send_json({
+            "type": "error",
+            "session_id": thread_id,
+            "timestamp": now_iso(),
+            "data": {"code": "INTERNAL_ERROR", "message": str(e)},
+        })
+```
+
+### 9.3 `/ws/hitl` 핸들러 (골격)
+
+```python
+# backend/api_v2/ws_hitl.py
 @router.websocket("/ws/hitl")
-async def hitl_endpoint(
-    websocket: WebSocket,
-    user_id: str = Query(...),
-):
+async def ws_hitl(websocket: WebSocket, user_id: str = Query("demo")):
     await websocket.accept()
-
-    auth_result = await authenticate_ws(websocket, timeout=5)
-    if not auth_result:
-        await websocket.close(code=4401, reason="auth timeout")
-        return
-
-    await manager.connect_hitl(user_id, websocket)
-
-    # 대기 중인 HITL 요청 전송 (priority 순)
-    await send_pending_hitl_requests(user_id, websocket)
+    await hitl_conn_manager.connect(user_id, websocket)
+    await websocket.send_json({
+        "type": "connected",
+        "channel": "hitl",
+        "user_id": user_id,
+        "timestamp": now_iso(),
+    })
 
     try:
         while True:
-            data = await websocket.receive_json()
-            await handle_hitl_message(user_id, data, manager)
+            msg = await websocket.receive_json()
+            msg_type = msg.get("type")
+
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong", "timestamp": now_iso()})
+                continue
+
+            if msg_type == "hitl_response":
+                data = msg["data"]
+                action = data["action"]
+                request_id = data["request_id"]
+                # LangGraph resume
+                accepted = await _resume_graph(request_id, action, data)
+                await websocket.send_json({
+                    "type": "hitl_ack",
+                    "timestamp": now_iso(),
+                    "data": {"request_id": request_id, "action": action,
+                             "accepted": accepted},
+                })
+
+            elif msg_type in ("todo_modify", "todo_delete", "todo_add"):
+                await _handle_todo_edit(websocket, msg_type, msg["data"])
+
+            elif msg_type == "pause":
+                hitl_manager.request_pause(msg["data"]["session_id"])
+                await _send_ack(websocket, msg["data"].get("request_id"),
+                                "pause", True)
+
+            elif msg_type == "resume":
+                hitl_manager.request_resume(msg["data"]["session_id"])
+                await _send_ack(websocket, msg["data"].get("request_id"),
+                                "resume", True)
+
     except WebSocketDisconnect:
-        del manager.hitl_connections[user_id]
+        await hitl_conn_manager.disconnect(user_id, websocket)
 ```
 
-### 9.3 CallbackHandler — POC
+### 9.4 Callback / 이벤트 발송 패턴
+
+각 stage 안에서 emit 콜백을 통해 이벤트를 보낸다. `execution_stage`의 경우 Phase별로 `todo_start` / `todo_complete` / `progress`를 연속 발송한다.
 
 ```python
-class WebSocketCallbackHandler:
-    """LangGraph 콜백 — 멀티플렉싱 환경
+# backend/app/dream_agent/execution/execution_stage.py (골격)
+await emit("layer_start", {"layer": "execution"})
 
-    user_id로 AE를 식별하고, session_id로 채팅방을 구분한다.
-    모든 이벤트에 session_id를 포함하여 FE 라우터가 분배할 수 있도록 한다.
-    """
-    def __init__(self, session_id: str, user_id: str, client_id: str,
-                 manager: ConnectionManager):
-        self.session_id = session_id
-        self.user_id = user_id
-        self.client_id = client_id
-        self.manager = manager
-        self._msg_counter = 0
-
-    def _next_msg_id(self) -> str:
-        self._msg_counter += 1
-        return f"{self.session_id[:8]}_{self._msg_counter}"
-
-    def _now(self) -> str:
-        # from datetime import datetime, timezone
-        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-    async def _send_stream(self, event_type: str, data: dict):
-        """stream 채널로 전송 — user_id 기반"""
-        await self.manager.send_to_user_stream(self.user_id, {
-            "type": event_type,
-            "session_id": self.session_id,
-            "message_id": self._next_msg_id(),
-            "timestamp": self._now(),
-            "data": data,
+for phase_idx, phase in enumerate(phases):
+    for todo in phase:
+        await emit("todo_start", {
+            "todo_id": todo.id, "tool": todo.tool,
+            "agent": todo.agent, "task_type": todo.task_type,
         })
 
-    async def _send_hitl(self, event_type: str, data: dict):
-        """hitl 채널로 전송 — user_id 기반"""
-        await self.manager.send_to_user_hitl(self.user_id, {
-            "type": event_type,
-            "session_id": self.session_id,
-            "timestamp": self._now(),
-            "data": data,
+    results = await execute_phase(phase, context, previous_results)
+
+    for todo, result in zip(phase, results):
+        await emit("todo_complete", {
+            "todo_id": todo.id, "tool": todo.tool,
+            "status": result.status, "is_mock": result.is_mock,
+            "duration_ms": result.duration_ms,
         })
 
-    # ─── Pipeline 이벤트 ───
+    await emit("progress", {
+        "completed": sum(len(p) for p in phases[:phase_idx+1]),
+        "total": sum(len(p) for p in phases),
+        "percent": int((phase_idx+1)/len(phases)*100),
+        "phase": phase_idx+1, "phases_total": len(phases),
+    })
 
-    async def on_workflow_started(self, user_input: str):
-        await self._send_stream("workflow_started", {
-            "user_input": user_input,
-            "client_id": self.client_id,
-        })
-
-    async def on_layer_start(self, layer: str):
-        DESCRIPTIONS = {
-            "cognitive": "의도 분석 시작",
-            "planning": "실행 계획 수립",
-            "execution": "Tool 실행",
-            "response": "응답 생성",
-        }
-        await self._send_stream("layer_start", {
-            "layer": layer,
-            "description": DESCRIPTIONS.get(layer, ""),
-        })
-
-    async def on_layer_complete(self, layer: str, result: dict,
-                                 next_layer: str = None, duration_ms: float = 0):
-        data = {"layer": layer, "result": result, "duration_ms": duration_ms}
-        if next_layer:
-            data["next_layer"] = next_layer
-        await self._send_stream("layer_complete", data)
-
-    async def on_plan_generated(self, plan: "Plan"):
-        # Plan.strategy는 v1.2부터 제거됨 — Execution Layer가 Step마다 결정.
-        plan_dict = plan.model_dump(by_alias=True)
-        plan_dict.pop("strategy", None)  # 혹시 남아있으면 제거 (하위호환)
-        plan_dict["todos"] = [
-            {"id": t["id"], "agent": t.get("agent", ""), "task": t["task"],
-             "tool": t["tool"], "status": t["status"],
-             "priority": t.get("priority", 5),
-             "depends_on": t.get("depends_on", [])}
-            for t in plan_dict.get("todos", [])
-        ]
-        await self._send_stream("plan_generated", plan_dict)
-
-    async def on_plan_approved(self, plan_id: str, approved_by: str = "user"):
-        await self._send_stream("plan_approved", {
-            "plan_id": plan_id,
-            "approved_by": approved_by,
-        })
-
-    # ─── Execution 이벤트 ───
-
-    async def on_todo_started(self, todo_id: str, agent: str, task: str,
-                               tool: str, estimated_duration_sec: int = 300):
-        # agent: 7개 실행 에이전트 중 하나 (DM §6.1 TodoItem.agent)
-        await self._send_stream("todo_started", {
-            "todo_id": todo_id, "agent": agent, "task": task, "tool": tool,
-            "status": "in_progress",
-            "estimated_duration_sec": estimated_duration_sec,
-        })
-
-    async def on_todo_completed(self, todo_id: str, task: str,
-                                 result_summary: dict, next_todos: list,
-                                 duration_ms: float = 0):
-        await self._send_stream("todo_completed", {
-            "todo_id": todo_id, "task": task, "status": "completed",
-            "result_summary": result_summary,
-            "duration_ms": duration_ms,
-            "next_todos": next_todos,
-        })
-
-    async def on_todo_failed(self, todo_id: str, task: str, error: dict):
-        await self._send_stream("todo_failed", {
-            "todo_id": todo_id, "task": task, "status": "failed",
-            "error": error,
-        })
-
-    # ─── Step Preview ★ ───
-
-    async def on_step_preview(self, preview: dict):
-        """단계별 미리보기 → stream 채널. todo_completed 직후 호출."""
-        await self._send_stream("step_preview", preview)
-
-    # ─── HITL ───
-
-    async def on_hitl_request(self, hitl_request: dict):
-        hitl_type = hitl_request.get("type")
-        event_map = {
-            "plan_review":    "hitl_plan_review",
-            "approval":       "hitl_approval_request",
-            "clarification":  "hitl_clarification_request",
-            "input":          "hitl_input_request",
-        }
-        event_type = event_map.get(hitl_type, "hitl_request")
-
-        payload = {**hitl_request}
-        if hitl_type in ("clarification", "input"):
-            inner_data = payload.pop("data", {})
-            payload.update(inner_data)
-
-        await self._send_hitl(event_type, payload)
-
-    # ─── Token / Complete / Failed ───
-
-    async def on_token_stream(self, token: str, accumulated: str):
-        await self._send_stream("token_stream", {
-            "token": token,
-            "accumulated_text": accumulated,
-            "layer": "response",
-        })
-
-    async def on_complete(self, response: dict, statistics: dict):
-        await self._send_stream("complete", {
-            "status": "success",
-            "response": response,
-            "statistics": statistics,
-        })
-
-    async def on_failed(self, error: dict):
-        await self._send_stream("failed", {
-            "status": "failed",
-            "error": error,
-            "partial_results": None,
-        })
-
-    # ─── Memory ───
-
-    async def on_memory_compressed(self, memory: dict):
-        """장기 기억 압축 완료 → stream 채널"""
-        await self._send_stream("memory_compressed", memory)
-
-    # ─── Control ACK ───
-
-    async def on_control_ack(self, command: str, success: bool,
-                              todo_id: str = None, error: dict = None):
-        await self._send_stream("control_ack", {
-            "command": command,
-            "success": success,
-            "todo_id": todo_id,
-            "error": error,
-        })
-
-    # ─── Pause / Resume ───
-
-    async def on_session_paused(self, reason: str, current_todo_id: str,
-                                 completed_todos: list, previews_count: int):
-        """사용자 pause → stream 채널. 현재 Todo 완료 후 정지."""
-        await self._send_stream("session_paused", {
-            "reason": reason,
-            "current_todo_id": current_todo_id,
-            "completed_todos": completed_todos,
-            "step_previews_so_far": previews_count,
-        })
-
-    async def on_session_resumed(self, next_todo_id: str):
-        """사용자 resume → stream 채널. 다음 Todo부터 재개."""
-        await self._send_stream("session_resumed", {
-            "next_todo_id": next_todo_id,
-        })
+await emit("layer_complete", {"layer": "execution",
+                              "output": {"execution_result": result.model_dump()}})
 ```
 
 ---
 
 ## 10. 프론트엔드 통합
 
-### 10.1 메시지 라우터
+### 10.1 메시지 라우터 (예시)
 
 ```typescript
-// FE: 멀티플렉싱 메시지 라우터
-const streamSocket = new WebSocket(`ws://host/ws/stream?user_id=${userId}`);
+const agentWs = new WebSocket(`ws://host/ws/agent?user_id=${userId}`);
+const hitlWs  = new WebSocket(`ws://host/ws/hitl?user_id=${userId}`);
 
-streamSocket.onmessage = (event) => {
+agentWs.onmessage = (event) => {
   const msg = JSON.parse(event.data);
-
-  // auth_success는 인라인 처리
-  if (msg.type === "auth_success") return;
-  if (msg.type === "ping") { streamSocket.send(JSON.stringify({ type: "pong" })); return; }
+  if (msg.type === "pong") return;
 
   const sessionId = msg.session_id;
+  const handler = agentHandlers[msg.type];
+  if (handler) handler(sessionId, msg.data);
 
-  // 해당 채팅방 컴포넌트로 라우팅
-  const handler = streamMessageHandlers[msg.type];
-  if (handler) {
-    handler(sessionId, msg.data);
-  }
-
-  // 현재 보고 있는 채팅방이 아니면 배지 업데이트
-  if (sessionId !== currentActiveSession) {
+  if (sessionId && sessionId !== currentActiveThreadId) {
     store.dispatch(incrementUnreadBadge(sessionId));
   }
 };
 ```
 
-### 10.2 Stream 핸들러 맵
+### 10.2 Agent 핸들러 맵
 
 ```typescript
-const streamMessageHandlers: Record<string, (sessionId: string, data: any) => void> = {
-  workflow_started:   (sid, d) => store.dispatch(setWorkflowStarted({ sessionId: sid, ...d })),
-  layer_start:        (sid, d) => store.dispatch(setLayerStart({ sessionId: sid, ...d })),
-  layer_complete:     (sid, d) => store.dispatch(setLayerComplete({ sessionId: sid, ...d })),
-  plan_generated:     (sid, d) => store.dispatch(setPlan({ sessionId: sid, ...d })),
-  plan_approved:      (sid, d) => store.dispatch(setPlanApproved({ sessionId: sid, ...d })),
-  todo_started:       (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
-  todo_completed:     (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
-  todo_failed:        (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
-  step_preview:       (sid, d) => store.dispatch(addStepPreview({ sessionId: sid, ...d })),
-  token_stream:       (sid, d) => store.dispatch(appendToken({ sessionId: sid, token: d.token })),
-  complete:           (sid, d) => store.dispatch(setComplete({ sessionId: sid, ...d })),
-  failed:             (sid, d) => store.dispatch(setFailed({ sessionId: sid, ...d })),
-  error:              (sid, d) => store.dispatch(addError({ sessionId: sid, ...d })),
-  control_ack:        (sid, d) => { if (!d.success) showToast(`명령 실패: ${d.error?.message}`); },
-  session_paused:     (sid, d) => { store.dispatch(setSessionPaused({ sessionId: sid, ...d })); showToast("작업이 일시정지되었습니다"); },
-  session_resumed:    (sid, d) => { store.dispatch(setSessionResumed({ sessionId: sid, ...d })); },
-  memory_compressed:  (sid, d) => { store.dispatch(setMemoryCompressed({ sessionId: sid, ...d })); showToast("기억 저장됨"); },
-  session_deleted:    (sid, d) => {
-    const state = store.getState();
-    const wasActive = state.activeSessionId === sid;
-    store.dispatch(removeSession(sid));
-    if (wasActive) {
-      // 현재 보고 있던 방이 삭제되면 다른 방으로 자동 전환
-      const remaining = Object.keys(state.sessions).filter(id => id !== sid);
-      if (remaining.length > 0) {
-        // last_active_at 기준 가장 최근 방으로 전환
-        const next = remaining.sort((a, b) =>
-          state.sessions[b].lastAccessedAt - state.sessions[a].lastAccessedAt
-        )[0];
-        store.dispatch(setActiveSession(next));
-      } else {
-        store.dispatch(setActiveSession(null));  // 빈 상태 + "새 채팅" 유도
-      }
-    }
-    showToast("채팅방이 삭제되었습니다");
-  },
+const agentHandlers = {
+  connected:      (sid, d) => {},
+  layer_start:    (sid, d) => store.dispatch(setLayerStart({ sessionId: sid, ...d })),
+  layer_complete: (sid, d) => store.dispatch(setLayerComplete({ sessionId: sid, ...d })),
+  todo_start:     (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
+  todo_complete:  (sid, d) => store.dispatch(updateTodo({ sessionId: sid, ...d })),
+  progress:       (sid, d) => store.dispatch(setProgress({ sessionId: sid, ...d })),
+  complete:       (sid, d) => store.dispatch(setComplete({ sessionId: sid, ...d })),
+  error:          (sid, d) => { store.dispatch(addError({ sessionId: sid, ...d }));
+                                showToast(`오류: ${d.message}`); },
 };
 ```
 
 ### 10.3 HITL 핸들러 맵
 
 ```typescript
-const hitlMessageHandlers: Record<string, (sessionId: string, data: any) => void> = {
-  hitl_plan_review:          (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showHitlModal(sid, d); },
-  hitl_approval_request:     (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showApprovalModal(sid, d); },
-  hitl_clarification_request:(sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showClarificationModal(sid, d); },
-  hitl_input_request:        (sid, d) => { store.dispatch(addHitlRequest({ sessionId: sid, ...d })); showInputModal(sid, d); },
-  hitl_response_ack:         (sid, d) => { if (!d.success) showToast("HITL 응답 실패"); },
-  hitl_timeout:              (sid, d) => { store.dispatch(clearHitlRequest(sid, d.request_id)); showToast(`시간 초과 — ${d.default_action} 실행됨`); },
+const hitlHandlers = {
+  connected: (d) => {},
+  hitl_ack:  (d) => { if (!d.accepted) showToast("HITL 응답 실패"); },
+  error:     (d) => showToast(`HITL 오류: ${d.message}`),
 };
 ```
 
-> 모든 핸들러의 첫 번째 인자가 `sessionId` — 멀티플렉싱 핵심.
-
-### 10.4 Redux Store 구조 (멀티세션)
+### 10.4 Redux 구조 (멀티세션)
 
 ```typescript
 interface AppState {
   sessions: {
-    [sessionId: string]: {
-      status: string;
-      currentLayer: string | null;
+    [threadId: string]: {
+      status: "cognitive" | "planning" | "execution" | "response" | "complete" | "error";
+      structuredQuery: StructuredQuery | null;
       plan: Plan | null;
-      todos: TodoItem[];
-      stepPreviews: StepPreview[];
-      tokenBuffer: string;
-      hitlPending: HITLRequest[];  // 배열 — 멀티세션이므로 복수 가능
+      executionResult: ExecutionResult | null;
+      response: ResponsePayload | null;
+      progress: { completed: number; total: number; phase: number; phases_total: number } | null;
+      errors: Array<{ code: string; message: string }>;
       unreadCount: number;
     };
   };
-  activeSessionId: string | null;
-  longTermMemories: LongTermMemory[];
+  activeThreadId: string | null;
 }
 ```
 
-### 10.5 방 전환 시 로딩 전략
+### 10.5 방 전환 시 로딩 전략 (Sprint 15)
 
-> AE가 방A → 방B로 전환할 때의 표준 패턴.
-> **REST = 히스토리 조회**, **WS = 새 메시지 수신** 역할 분담.
-
-```typescript
-// Redux store에 loaded 플래그를 두어 캐싱
-// (10.4 AppState.sessions[sessionId]에 loaded: boolean 추가)
-
-async function switchRoom(sessionId: string) {
-  const session = store.getState().sessions[sessionId];
-
-  // 1. 캐싱 확인 — 이미 불러온 방이면 API 호출 없이 바로 표시
-  if (!session?.loaded) {
-    // 2. REST로 메시지 히스토리 조회
-    const res = await fetch(
-      `/api/v1/chat/sessions/${sessionId}/messages?limit=50&offset=0`
-    );
-    const data = await res.json();
-    store.dispatch(setSessionHistory({
-      sessionId,
-      messages: data.messages,
-      loaded: true,
-    }));
-  }
-
-  // 3. 활성 세션 전환 (이후 step_preview, token_stream 등은 WS로 자동 수신)
-  store.dispatch(setActiveSession(sessionId));
-
-  // 4. 미읽음 카운트 초기화
-  store.dispatch(clearUnreadBadge(sessionId));
-
-  // ※ WS 구독은 전략 B(전체 구독)이므로 별도 subscribe 불필요
-  //    이미 user_id 기반으로 모든 세션 이벤트가 stream/hitl 채널에 들어옴
-}
-```
-
-**캐싱 정책:**
-- `loaded: false` → REST 호출 후 캐싱
-- `loaded: true` → 즉시 표시 (API 호출 없음)
-- 새 메시지가 WS로 들어오면 캐싱된 messages에 append
-
-**메모리 관리:**
-
-```typescript
-const MAX_CACHED_ROOMS = 10;        // 채팅방 제한(§14.1)과 동일
-const MAX_MESSAGES_PER_ROOM = 100;  // 방당 최대 캐싱 메시지 수
-
-// 방별 메시지 수 제한 — 새 메시지 append 시 오래된 것 evict
-function appendMessage(sessionId: string, message: any) {
-  const session = chatState[sessionId];
-  session.messages.push(message);
-
-  if (session.messages.length > MAX_MESSAGES_PER_ROOM) {
-    // 오래된 메시지 제거 — 최신 100개만 유지
-    session.messages = session.messages.slice(-MAX_MESSAGES_PER_ROOM);
-    session.hasOlderMessages = true;  // "이전 메시지 보기" 버튼 활성화
-  }
-}
-
-// 방 수 제한은 서버에서 이미 10개로 제한되므로 FE LRU evict 불필요
-// 단, 캐싱 상태는 비활성 방일수록 오래된 순으로 정리 가능
-function cleanupInactiveRooms() {
-  const rooms = Object.entries(chatState)
-    .sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt);
-
-  // 10개 초과 시 가장 오래된 것부터 messages만 비우고 loaded=false로
-  if (rooms.length > MAX_CACHED_ROOMS) {
-    const toEvict = rooms.slice(0, rooms.length - MAX_CACHED_ROOMS);
-    for (const [sid, _] of toEvict) {
-      chatState[sid].messages = [];
-      chatState[sid].loaded = false;  // 재방문 시 REST로 다시 로드
-    }
-  }
-}
-```
-
-**이전 메시지 조회:**
-- `hasOlderMessages === true`면 사용자가 "이전 메시지 보기" 클릭 시
-  `GET /api/v1/chat/sessions/{id}/messages?limit=50&offset=100` 호출하여 추가 로드
+> ⚠️ **Sprint 15 예정** — 채팅방 CRUD REST API 도입 후 방별 히스토리(`GET /api/v1/conversations/{id}/turns`)를 캐싱하는 전략을 적용한다.
 
 ---
 
 ## 11. 보안
 
-### 11.1 인증
+### 11.1 현재 적용 중
 
-```typescript
-// 연결 후 첫 메시지로 인증
-interface WsAuthMessage {
-  type: "auth";
-  data: { token: string; };
-}
+| 항목 | 상태 | 위치 |
+|------|------|------|
+| user_id 기반 채널 멀티플렉싱 | ✅ | ConnectionManager |
+| WS 연결 수 제한 (AE당) | ✅ `MAX_WS_CONNECTIONS_PER_USER=5` | Settings |
+| 동시 실행 쿼리 수 제한 | ✅ `MAX_CONCURRENT_TURNS_PER_USER=3` | ConcurrencyManager |
 
-// 성공 응답
-interface WsAuthSuccessMessage {
-  type: "auth_success";
-  data: { user_id: string; expires_at: string; };
-}
-```
+### 11.2 Sprint 14 예정
 
-| 규칙 | 설명 |
+| 항목 | 상태 |
 |------|------|
-| 연결 후 5초 내 `auth` 필수 | 초과 시 close(4401) |
-| `auth` 전 다른 메시지는 무시 | |
-| JWT 검증 실패 시 close(4403) | |
+| JWT 인증 (auth 메시지) | ⚠️ Sprint 14 |
+| session_id(=thread_id) 소유권 검증 | ⚠️ Sprint 14 — user_id ↔ thread_id 매핑 확정 후 |
+| Origin 검증 (CSRF) | ⚠️ Sprint 14 |
+| 메시지 입력 검증 (크기/XSS/UUID 형식) | ⚠️ Sprint 14 |
+| 커스텀 close code (4401/4403/4408/4500) | ⚠️ Sprint 14 |
+| Rate limiting | ⚠️ Sprint 14+ |
+| WSS (TLS) | 인프라 레벨 (배포 시) |
 
-### 11.2 채널 권한 검증 (Authorization)
-
-> **모든 수신 메시지에 대해 `session_id` 접근 권한을 서버에서 반드시 검증한다.**
-> user_id 기반 멀티플렉싱이지만, 악의적 클라이언트가 `{ session_id: "남의방" }` 메시지를
-> 보낼 수 있으므로 **session_id별 소유권 체크가 필수**.
+### 11.3 현재 user_id 처리
 
 ```python
-async def verify_session_access(user_id: str, session_id: str) -> bool:
-    """해당 AE가 해당 채팅방에 접근 권한이 있는지 DB 체크.
-
-    chat_sessions.user_id == user_id 인지 확인.
-    """
-    session = await get_chat_session(session_id)
-    return session is not None and session.user_id == user_id
-
-
-async def handle_stream_message(user_id: str, data: dict, manager):
-    """stream 채널 수신 메시지 처리 — 권한 검증 포함"""
-    msg_type = data.get("type")
-    session_id = data.get("session_id")
-
-    if not msg_type:
-        logger.warning("ws_missing_type", user_id=user_id)
-        return
-
-    # 권한 검증 — session_id가 있는 메시지는 반드시 소유권 체크
-    if session_id and not await verify_session_access(user_id, session_id):
-        await manager.send_to_user_stream(user_id, {
-            "type": "error",
-            "session_id": session_id,
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            "data": {
-                "code": "CHANNEL_ACCESS_DENIED",
-                "message": "해당 채팅방에 접근 권한이 없습니다.",
-            }
-        })
-        logger.warning("ws_unauthorized_session", user_id=user_id, session_id=session_id)
-        return
-
-    # 이후 정상 처리
-    ...
+@router.websocket("/ws/agent")
+async def ws_agent(websocket: WebSocket, user_id: str = Query("demo")):
+    # 현재는 Query 파라미터로만 user_id 식별
+    # Sprint 14에서 JWT 검증 + session 소유권 체크 추가 예정
 ```
-
-| 규칙 | 설명 |
-|------|------|
-| 모든 수신 메시지 | `session_id` 필드가 있으면 `verify_session_access()` 필수 |
-| 권한 없음 | `error` 이벤트 전송 (`CHANNEL_ACCESS_DENIED`) — 연결은 유지 |
-| 송신 메시지 | 서버가 생성하므로 별도 검증 불필요 (이미 권한 있는 세션의 이벤트만 전송) |
-
-### 11.3 메시지 입력 검증
-
-> 클라이언트가 보내는 WS 메시지는 **절대 그대로 신뢰하지 않는다.**
-> XSS 방지, 크기 제한, 형식 검증을 서버에서 수행한다.
-
-```python
-import html
-import re
-
-# 메시지 크기 제한
-MAX_WS_MESSAGE_BYTES = 1_048_576  # 1MB
-MAX_TEXT_FIELD_LENGTH = 10_000    # 텍스트 필드당 최대 길이
-
-UUID_PATTERN = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-)
-
-
-def validate_ws_message(raw: bytes, data: dict) -> tuple[bool, str]:
-    """WS 메시지 검증 — 통과하면 (True, ''), 실패하면 (False, 에러메시지)"""
-    # 1. 크기 제한
-    if len(raw) > MAX_WS_MESSAGE_BYTES:
-        return False, "message exceeds 1MB limit"
-
-    # 2. 필수 필드
-    if "type" not in data:
-        return False, "missing type field"
-
-    # 3. session_id 형식 검증 (있는 경우)
-    session_id = data.get("session_id")
-    if session_id:
-        if not UUID_PATTERN.match(session_id.lower()):
-            return False, "invalid session_id format"
-
-    # 4. 텍스트 필드 XSS 이스케이프 + 길이 제한
-    payload = data.get("data", {})
-    if isinstance(payload, dict):
-        for key in ("comment", "value", "instruction", "reason"):
-            if key in payload and isinstance(payload[key], str):
-                if len(payload[key]) > MAX_TEXT_FIELD_LENGTH:
-                    return False, f"{key} exceeds {MAX_TEXT_FIELD_LENGTH} chars"
-                # XSS 방지 — HTML 이스케이프
-                payload[key] = html.escape(payload[key])
-
-    return True, ""
-```
-
-| 규칙 | 값 | 대응 |
-|------|---|------|
-| WS 단일 프레임 최대 크기 | 1MB | 초과 시 메시지 거부 + close(1009 `"message too big"`) |
-| 텍스트 필드 최대 길이 | 10,000자 | 초과 시 error 이벤트 반환 |
-| XSS 이스케이프 | `html.escape()` | 모든 문자열 사용자 입력에 적용 |
-| session_id 형식 | UUID v4 | 불일치 시 error 이벤트 반환 |
-| 알 수 없는 type | 무시 + 경고 로그 | 연결 유지 |
-
-### 11.4 Origin 검증 (CSRF 방지)
-
-> WebSocket은 CORS가 적용되지 않으므로, **서버 핸드셰이크 단계에서 Origin 헤더를 반드시 체크**한다.
-> 이걸 안 하면 다른 도메인에서 사용자 세션을 탈취하는 CSRF 공격에 노출된다.
-
-```python
-from fastapi import WebSocket, WebSocketException
-
-ALLOWED_ORIGINS = {
-    "https://adallpin.com",           # 프로덕션
-    "https://staging.adallpin.com",   # 스테이징
-    "http://localhost:3000",          # 로컬 개발
-    "http://localhost:5173",          # Vite 로컬 개발
-}
-
-@router.websocket("/ws/stream")
-async def stream_endpoint(
-    websocket: WebSocket,
-    user_id: str = Query(...),
-):
-    # Origin 검증 — accept() 전에 수행
-    origin = websocket.headers.get("origin")
-    if origin not in ALLOWED_ORIGINS:
-        logger.warning("ws_invalid_origin", origin=origin, user_id=user_id)
-        await websocket.close(code=4403, reason="invalid origin")
-        return
-
-    await websocket.accept()
-
-    # 이후 auth 처리 (§11.1)
-    ...
-```
-
-| 규칙 | 설명 |
-|------|------|
-| Origin 헤더 필수 | 없거나 `ALLOWED_ORIGINS`에 없으면 close(4403) |
-| 환경변수 관리 | `WS_ALLOWED_ORIGINS`로 배포 환경별 설정 주입 |
-| 로컬 개발 | `http://localhost:*` 허용 (프로덕션에서는 제거) |
-
-### 11.5 보안 체크리스트 (POC 필수)
-
-| # | 항목 | POC 적용 | 구현 위치 |
-|---|------|----------|-----------|
-| 1 | JWT 토큰 인증 | ✅ | §11.1 |
-| 2 | 채널 구독 권한 체크 | ✅ | §11.2 |
-| 3 | 메시지 입력 검증 (XSS, 크기) | ✅ | §11.3 |
-| 4 | Origin 검증 | ✅ | §11.4 |
-| 5 | WSS (TLS) | POC 배포 시 | 인프라 레벨 |
-| 5 | 채팅방 수 제한 (AE당 10개) | ✅ POC | DM_poc §14.1, IC_poc §2.1 |
-| 6 | 토큰 만료 후 재검증 | Phase 2 | — |
-| 7 | WS 연결 수 제한 | 멀티플렉싱으로 자동 (AE당 2개 고정) | §1.1 |
-| 8 | Rate limiting | Phase 2 | — |
 
 ---
 
@@ -1753,9 +899,11 @@ async def stream_endpoint(
 | 버전 | 날짜 | 변경 내용 |
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티플렉싱, step_preview, memory_compressed, HITL 큐잉, 멀티세션 resume |
-| 1.2 | 2026-04-22 | `plan_generated` payload에서 `plan.strategy` 제거 (Execution Layer 자동결정). Todo payload에 `agent` 필드 추가. `todo.layer`/`retry_count`/`max_retries` 제거. `on_plan_generated`/`on_todo_started` 백엔드 핸들러 시그니처 갱신. |
-| 1.3 | 2026-04-22 | **Cognitive V3 / Planning V3 / interrupt 오류 관측 (4/11·4/18·4/19 패치).** (1) `layer_complete` payload 확장 — cognitive는 `category`/`reclassification_count`/`validation_passed`/`requires_clarification`/`clarification_rule_id`, planning은 `generation_trace`(step1 macro / step2 todos_count / validation.retries & failures) 노출. (2) §8.3 시나리오 C 신설 — "Cognitive 모호 → Response 직행 (Planning 스킵)" 흐름. (3) §8.4 시나리오 D 신설 — Planning validator 재생성 루프(최대 2회) 관측 예시. (4) §8.5 시나리오 E 신설 — `INTERRUPT_RESUME_FAILED`/`INTERRUPT_PAYLOAD_INVALID`/`INTERRUPT_TIMEOUT` 에러 이벤트 명시 (Sprint 12 interrupt 오류 대응). |
+| 1.2 | 2026-04-22 | `plan_generated` payload에서 `plan.strategy` 제거. Todo payload에 `agent` 필드 추가. `todo.layer`/`retry_count`/`max_retries` 제거. |
+| 1.3 | 2026-04-22 | `layer_complete` 확장(category/reclassification_count 등), 시나리오 C/D/E 추가. |
+| **2.0.1** | **2026-04-22** | **v2.0 코드 정합성 정정.** §5.6 error 이벤트의 `code` 값을 **실제 `backend/app/core/errors.py`의 ErrorCode(25종, E1xxx~E5xxx)**로 교체 — v2.0에서 "문자열 키워드 관례 + Sprint 14 enum 도입 예정"이라 잘못 주장했던 부분 정정. ErrorCategory 5종(SESSION/LAYER/EXECUTION/HITL/SYSTEM) 표 추가. §8.5 시나리오 E interrupt 실패 에러를 공식 `E5003 INTERNAL_ERROR`로 정정. |
+| **2.0** | **2026-04-22** | **v2 아키텍처 전면 재작성 (Breaking).** 실제 구현과 1:1 매핑. **삭제**: `/ws/stream` 엔드포인트명, `workflow_started`/`todo_started`/`todo_completed`/`todo_failed`/`step_preview`/`token_stream`/`session_paused`/`session_resumed`/`session_deleted`/`memory_compressed`/`control_ack`/`screen_context` 이벤트, `hitl_plan_review`/`hitl_approval_request`/`hitl_clarification_request`/`hitl_input_request`/`hitl_timeout` 서버→클라이언트 HITL 요청 이벤트, `resume` 메시지 기반 멀티세션 버퍼 재전송 스펙, 커스텀 close code 4401~4500, Origin 검증/JWT/메시지 검증 상세 구현(Sprint 14로 이동). **신규/교체**: §2 `/ws/agent` (현재 이벤트: connected/layer_start/layer_complete/todo_start/todo_complete/progress/complete/error/pong), §3 `/ws/hitl` (현재 메시지: hitl_response/todo_modify/todo_delete/todo_add/pause/resume/ping, 응답: connected/hitl_ack/pong/error), §5 각 이벤트 JSON 예시를 실제 payload(structured_query/plan/execution_result/response 기반)로 교체, §6 interrupt 2종(plan_review/execution_pause) 명시 + 나머지 3종은 ⚠️ Sprint 14 예정, §7 연결 관리는 현재 수준만 명시 + Sprint 14 예정 항목 분리, §8 시나리오를 v2 흐름으로 재작성 (A 단순분석/B 모호/C 일시정지/D Todo수정 cascade/E interrupt resume 실패), §9 ConnectionManager `Dict[user_id, list[WS]]` fan-out 실제 구현 명시, §11 보안은 현재/Sprint 14 예정 2개 섹션으로 분리. |
 
 ---
 
-*Related: [DATA_MODELS_poc.md](DATA_MODELS_poc.md) | [INTERFACE_CONTRACT_poc.md](INTERFACE_CONTRACT_poc.md)*
+*Related: [DATA_MODELS_poc.md](DATA_MODELS_poc.md) v2.0 | [INTERFACE_CONTRACT_poc.md](INTERFACE_CONTRACT_poc.md) v2.0*
