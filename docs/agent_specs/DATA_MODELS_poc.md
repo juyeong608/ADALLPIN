@@ -1,6 +1,6 @@
 # Data Models Specification — ADALLPIN POC
 
-**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
+**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
 **기준 문서**: [DATA_MODELS.md](DATA_MODELS.md) (v3.2), [Graph State 명세서](../main_gratph_state_명세서_260401.md), [ERD v2](../ADALLPIN_ERD_v2.md)
 
 > **POC 범위**: collection_agent, preprocessing_agent, analysis_agent, report_agent, pdf_agent, image_creation_agent, video_creation_agent, 공유 Tool
@@ -276,36 +276,72 @@ class Layer(str, Enum):
 
 ```python
 class ExecutionStrategy(str, Enum):
-    """실행 전략 — Orchestrator가 Todo의 depends_on 기반으로 자동 판단"""
+    """실행 전략 — Execution Layer가 Todo의 DAG 분석으로 자동 결정.
+    Plan에는 저장하지 않으며, 매 Step마다 ready Todo들의 형태로 판단한다.
+    """
     SINGLE      = "single"       # Todo 1개만 실행
-    SEQUENTIAL  = "sequential"   # 순차 실행 (모든 Todo에 직렬 의존성)
-    PARALLEL    = "parallel"     # 병렬 실행 (의존성 없는 Todo들 동시 실행)
+    SEQUENTIAL  = "sequential"   # 순차 실행 (직렬 의존성)
+    PARALLEL    = "parallel"     # 서로 다른 Tool을 동시 실행 (의존성 없는 Todo들)
+    FAN_OUT     = "fan_out"      # ★ 신규 — 같은 Tool을 N개 파라미터로 동시 실행
+    CYCLIC      = "cyclic"       # 반복 실행 (조건 충족까지)
+    SWARM       = "swarm"        # ⚠️ 의사결정 실험 도구 — MVP 제거 예정
 ```
 
-**Orchestrator 실행 전략 판단:**
+> **SWARM 역할 재정의 (중요):**
+> SWARM은 "실행 전략"이 아니라 **"의사결정 실험 도구"**다.
+> 용도: POC~MVP 사이 백그라운드에서 여러 전문가 에이전트가 경쟁하여
+> 학습 데이터를 축적하고, 이를 LLM 파인튜닝에 활용한다.
+> **MVP 제거 예정** (서비스 런타임 리소스 과다).
+> Execution Layer는 SWARM을 만나면 **SEQUENTIAL로 폴백 + 경고 로그**를 남긴다.
+
+**Execution Layer 전략 자동 결정 규칙:**
 
 ```python
-def determine_strategy(todos: List[TodoItem]) -> ExecutionStrategy:
-    """Todo의 depends_on을 분석하여 실행 전략을 자동 결정"""
-    if len(todos) <= 1:
+def determine_strategy(ready_todos: List[TodoItem]) -> ExecutionStrategy:
+    """매 Step마다 ready Todo들을 분석하여 실행 전략을 자동 결정.
+
+    Plan에는 strategy를 저장하지 않는다 — DAG 형태에 따라 Step마다 달라질 수 있음.
+    """
+    # 1. Todo 1개 → SINGLE
+    if len(ready_todos) == 1:
         return ExecutionStrategy.SINGLE
-    independent = [t for t in todos if not t.depends_on]
-    if len(independent) >= 2:
+
+    # 2. 같은 Tool + 의존성 없음 → FAN_OUT
+    #    (예: naver_collector를 3개 키워드로 동시 실행)
+    tools = {t.tool for t in ready_todos}
+    no_deps = all(not t.depends_on for t in ready_todos)
+    if len(tools) == 1 and no_deps:
+        return ExecutionStrategy.FAN_OUT
+
+    # 3. 서로 다른 Tool + 의존성 없음 → PARALLEL
+    if no_deps:
         return ExecutionStrategy.PARALLEL
+
+    # 4. 나머지 → SEQUENTIAL
     return ExecutionStrategy.SEQUENTIAL
 ```
 
-**병렬 실행 흐름:**
+**전략별 실행 흐름:**
 
 ```
-Orchestrator는 매 Step마다 Plan.get_ready_todos()를 호출하여
-의존성이 충족된 Todo를 모두 가져와 동시에 실행한다.
+SINGLE:
+  ready = [todo_001]                              → todo_001 단독 실행
 
-예시:
-  Step 1: todo_001(naver) + todo_002(youtube) 동시 실행  ← depends_on: []
-  Step 2: todo_003(전처리) 실행                          ← depends_on: [001, 002] 완료 확인
-  Step 3: todo_004(키워드) 실행                          ← depends_on: [003]
-  Step 4: todo_005(인사이트) 실행                        ← depends_on: [004]
+FAN_OUT (같은 Tool, 다른 파라미터):
+  ready = [todo_001(naver, "쿨링매트"),
+           todo_002(naver, "펫케어"),
+           todo_003(naver, "여름신상")]           → 3개 동시 실행
+
+PARALLEL (다른 Tool, 의존성 없음):
+  ready = [todo_001(naver), todo_002(youtube)]   → 2개 동시 실행
+
+SEQUENTIAL:
+  Step 1: todo_001(naver) + todo_002(youtube)    ← PARALLEL (depends_on: [])
+  Step 2: todo_003(전처리)                        ← depends_on: [001, 002] 충족
+  Step 3: todo_004(키워드)                        ← depends_on: [003]
+
+SWARM (POC 런타임 비활성):
+  Execution Layer가 SEQUENTIAL로 폴백 + "SWARM_FALLBACK" 경고 trace 기록
 ```
 
 ### 2.7 TodoStatus
@@ -566,9 +602,14 @@ class CognitiveOutput(BaseModel):
 
 ```python
 class TodoItem(BaseModel, frozen=True):
-    """Todo 아이템 — POC: 재시도 없음, 즉시 failed
+    """Todo 아이템 — POC: 재시도 없음, failed 즉시 final
 
-    retry_count/max_retries 필드 제거 — POC에서 재시도 미지원.
+    제거된 필드:
+      - layer: Literal["execution"]   (V1 잔재, 값이 고정되어 불필요)
+      - retry_count, max_retries       (spec §2.4 재시도 미지원)
+
+    추가된 필드:
+      - agent: 7개 실행 에이전트 중 하나 (Planning이 지정)
     """
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     plan_id: Optional[str] = None
@@ -576,7 +617,12 @@ class TodoItem(BaseModel, frozen=True):
     task: str
     description: Optional[str] = None
 
-    tool: PocTool                # PocTool Enum — 23종
+    # ★ 추가 — 이 Todo를 담당하는 에이전트
+    # collection_agent | preprocessing_agent | analysis_agent
+    # report_agent | pdf_agent | image_creation_agent | video_creation_agent
+    agent: str = ""
+
+    tool: PocTool                # PocTool Enum — 34종 (§2.2)
     tool_params: Dict[str, Any] = Field(default_factory=dict)
 
     status: TodoStatus = TodoStatus.PENDING
@@ -612,7 +658,16 @@ class TodoItem(BaseModel, frozen=True):
                     **auto_fields, **kwargs},
             validate=True,
         )
+
+    def with_error(self, error_message: str) -> "TodoItem":
+        """실패 처리 — POC: failed 즉시 final (retry_count 증가 없음)"""
+        return self.with_status("failed", description=error_message)
 ```
+
+> **agent 필드 값 (7종):**
+> `collection_agent`, `preprocessing_agent`, `analysis_agent`,
+> `report_agent`, `pdf_agent`, `image_creation_agent`, `video_creation_agent`
+> — 값은 `PocAgent` enum(§2.1)과 일치시켜야 한다.
 
 ### 6.2 상태 전환 규칙 — POC
 
@@ -637,14 +692,18 @@ VALID_TRANSITIONS: dict[str, list[str]] = {
 
 ```python
 class Plan(BaseModel):
-    """실행 계획 — POC: SEQUENTIAL/PARALLEL 지원, pause 지원"""
+    """실행 계획 — POC: SEQUENTIAL/PARALLEL/FAN_OUT 지원, pause 지원
+
+    제거된 항목:
+      - strategy 필드            (Execution Layer가 DAG로 Step마다 결정)
+      - get_todos_by_layer()     (layer 필드 제거로 무의미)
+    """
     plan_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     session_id: str        # 어떤 채팅방에서 생성된 Plan인지
     version: int = 1
     status: PlanStatus = PlanStatus.DRAFT
 
     todos: List[TodoItem] = Field(default_factory=list)
-    strategy: ExecutionStrategy = ExecutionStrategy.SEQUENTIAL
 
     estimated_duration_sec: int = 0
 
@@ -669,7 +728,23 @@ class Plan(BaseModel):
         final = {"completed", "failed", "skipped", "cancelled"}
         done = sum(1 for t in self.todos if t.status in final)
         return (done / len(self.todos)) * 100
+
+    def get_todo_statistics(self) -> Dict[str, int]:
+        """Todo 통계 — ml_todos/biz_todos 키 제거 (layer 필드 제거로 무의미)"""
+        by_status: Dict[str, int] = {}
+        for t in self.todos:
+            by_status[t.status] = by_status.get(t.status, 0) + 1
+        return {
+            "total": len(self.todos),
+            **by_status,
+        }
 ```
+
+> **strategy 필드 제거 이유:**
+> 실행 전략은 DAG의 형태에 따라 **Step마다 달라질 수 있다**
+> (예: Step 1은 FAN_OUT, Step 2는 SEQUENTIAL).
+> Plan에 단일 값으로 저장하면 부정확하므로, **Execution Layer가 매 Step마다
+> `ready_todos` 기반으로 `determine_strategy()`를 호출**하여 결정한다.
 
 ---
 
@@ -698,15 +773,24 @@ class ExecutionResult(BaseModel):
 
 ```python
 class ExecutionContext(BaseModel):
-    """Tool 실행 시 전달되는 컨텍스트"""
+    """Tool 실행 시 전달되는 컨텍스트
+
+    client_id/user_id/session_memory는 AgentState에서 주입된다.
+    Cognitive/Planning/Response Layer에도 동일한 컨텍스트가 전달된다.
+    """
     session_id: str
     plan_id: str
-    client_id: str
-    user_id: str
+    client_id: Optional[str] = None      # ★ Optional로 완화 — 익명 실행 허용
+    user_id: Optional[str] = None        # ★ Optional로 완화 — 익명 실행 허용
     language: str = "ko"
     previous_results: Dict[str, Any] = Field(default_factory=dict)
-    session_memory: Optional[Dict[str, Any]] = None  # SessionMemory 참조
+    session_memory: Dict[str, Any] = Field(default_factory=dict)  # ★ SessionMemory dict
 ```
+
+> **필드 변경 사항:**
+> - `client_id`: `str` → `Optional[str]` (익명/테스트 실행 시 None 허용)
+> - `user_id`: `str` → `Optional[str]`
+> - `session_memory`: `Optional[Dict]` → `Dict` (default factory, None 방지)
 
 ---
 
@@ -845,7 +929,7 @@ class HITLResponse(BaseModel):
 
 ## 12. AgentState — POC
 
-> Graph State 명세서(v1.0) 기준. client_id는 State에 포함하지 않음.
+> Graph State 명세서(v1.1) 기준. client_id/user_id/session_memory를 State에 포함한다.
 
 ```python
 from typing import TypedDict, Annotated, Optional
@@ -854,11 +938,14 @@ class AgentState(TypedDict, total=False):
     """POC AgentState — 멀티세션 환경
 
     각 채팅 세션마다 독립적인 AgentState가 생성된다.
-    client_id/user_id는 ExecutionContext로 주입.
+    client_id/user_id/session_memory는 State에 포함되며,
+    ExecutionContext 생성 시 그대로 전달된다.
     """
 
     # ─── Session ───
     session_id: str              # 채팅방 UUID (chat_sessions.id)
+    client_id: Optional[str]     # ★ 광고주 UUID (None 허용 — 익명 실행)
+    user_id: Optional[str]       # ★ AE UUID (None 허용 — 익명 실행)
     user_input: str
     language: str                # "ko" | "en" | "ja"
 
@@ -881,8 +968,43 @@ class AgentState(TypedDict, total=False):
     # ─── Trace ───
     trace: Annotated[list, trace_reducer]
 
-    # ─── Memory (POC 추가) ───
-    memory_context: Optional[dict]  # SessionMemory에서 주입된 컨텍스트
+    # ─── Memory ───
+    session_memory: dict         # ★ 단기 메모리 (대화/중간결과) — default {}
+    memory_context: Optional[dict]  # 장기 기억 요약 주입 (Cognitive 참조용)
+```
+
+### 12.0 create_initial_state() — POC
+
+```python
+def create_initial_state(
+    session_id: str,
+    user_input: str,
+    language: str = "ko",
+    *,
+    client_id: Optional[str] = None,    # ★ 신규 파라미터
+    user_id: Optional[str] = None,      # ★ 신규 파라미터
+    session_memory: Optional[dict] = None,
+    memory_context: Optional[dict] = None,
+) -> AgentState:
+    """AgentState 초기 생성 — client_id/user_id 주입 지원"""
+    return AgentState(
+        session_id=session_id,
+        client_id=client_id,
+        user_id=user_id,
+        user_input=user_input,
+        language=language,
+        cognitive_result={},
+        planning_result={},
+        execution_results={},
+        response_result={},
+        plan={},
+        todos=[],
+        error=None,
+        hitl_pending=None,
+        trace=[],
+        session_memory=session_memory or {},
+        memory_context=memory_context,
+    )
 ```
 
 ### 12.1 hitl_pending 최소 구조
@@ -1047,4 +1169,14 @@ Table long_term_memories {
 
 ---
 
-*Last Updated: 2026-04-10 | Version 1.1 — Agent 7종 재편 (data_analysis → collection/preprocessing/analysis 분리, report/pdf 분리), Tool 34종 확장, mock 데이터 스키마 참조 추가*
+*Last Updated: 2026-04-22 | Version 1.2 — ExecutionStrategy FAN_OUT/CYCLIC/SWARM 추가 및 SWARM 재정의, TodoItem.agent 추가/layer·retry 제거, Plan.strategy·get_todos_by_layer 제거, ExecutionContext Optional 완화 + session_memory default, AgentState client_id/user_id/session_memory 추가, create_initial_state 시그니처 갱신*
+
+---
+
+## Change Log
+
+| 버전 | 날짜 | 변경 내용 |
+|------|------|-----------|
+| 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
+| 1.1 | 2026-04-10 | Agent 7종 재편, Tool 34종 확장, mock 데이터 스키마 참조 |
+| 1.2 | 2026-04-22 | ExecutionStrategy: FAN_OUT/CYCLIC/SWARM 추가 (SWARM=의사결정 실험 도구, MVP 제거 예정, Execution은 SEQUENTIAL 폴백). TodoItem: `agent` 필드 추가, `layer`/`retry_count`/`max_retries` 제거, `with_error()` 재시도 로직 삭제. Plan: `strategy` 필드 제거, `get_todos_by_layer()` 제거, `get_todo_statistics()`에서 ml_todos/biz_todos 키 제거. ExecutionContext: `client_id`/`user_id` Optional 완화, `session_memory` default factory. AgentState: `client_id`/`user_id`/`session_memory` 필드 추가. `create_initial_state()` 시그니처에 `client_id`/`user_id` 파라미터 추가. |

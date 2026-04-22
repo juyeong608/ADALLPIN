@@ -1,6 +1,6 @@
 # Interface Contract — ADALLPIN POC
 
-**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
+**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) (v3.2)
@@ -416,15 +416,25 @@ class PlanningInput:
 ### 8.4 Execution Layer I/O
 
 ```python
-# 입력 — TodoItem 단위
+# 입력 — 매 Step마다 ready Todo 묶음 단위
 class ExecutionInput:
-    todo: TodoItem
+    ready_todos: List[TodoItem]        # Plan.get_ready_todos() 결과
     previous_results: dict
-    context: ExecutionContext     # client_id, session_memory 포함
+    context: ExecutionContext          # client_id/user_id/session_memory 포함
+
+# Step 시작 시 전략 자동 결정
+#   determine_strategy(ready_todos) → SINGLE | FAN_OUT | PARALLEL | SEQUENTIAL
+#   (DM §2.6 — Plan에는 strategy를 저장하지 않음)
+#   SWARM을 만나면 SEQUENTIAL로 폴백 + 경고 trace 기록
 
 # 출력 → AgentState.execution_results 업데이트
-# + StepPreview WS 이벤트 전송
+# + StepPreview WS 이벤트 전송 (Todo 완료마다)
 ```
+
+> **Execution Layer 전략 자동 결정:**
+> Plan에는 `strategy` 필드가 없다 (v1.2 제거).
+> Execution Layer가 매 Step마다 ready Todo들의 구조(같은 Tool / 의존성 유무)를
+> 분석하여 SINGLE / FAN_OUT / PARALLEL / SEQUENTIAL 중 하나로 실행한다.
 
 ### 8.5 Response Layer I/O
 
@@ -447,25 +457,19 @@ class ResponseInput:
 ### 9.1 초기 상태
 
 ```python
-initial_state = AgentState(
-    session_id        = session_id,      # 채팅방 UUID
-    user_input        = request.message,
-    language          = request.language or "ko",
-
-    cognitive_result  = {},
-    planning_result   = {},
-    execution_results = {},
-    response_result   = {},
-
-    plan              = {},
-    todos             = [],
-
-    error             = None,
-    hitl_pending      = None,
-    trace             = [],
-
-    memory_context    = session_memory_dict,   # SessionMemory에서 주입
+initial_state = create_initial_state(
+    session_id     = session_id,       # 채팅방 UUID
+    user_input     = request.message,
+    language       = request.language or "ko",
+    client_id      = client_id,        # ★ 광고주 UUID (None 허용)
+    user_id        = user_id,          # ★ AE UUID (None 허용)
+    session_memory = session_memory_dict,  # 단기 메모리
+    memory_context = long_term_context,    # 장기 기억 요약
 )
+# → AgentState 필드: session_id, client_id, user_id, user_input, language,
+#   cognitive_result={}, planning_result={}, execution_results={}, response_result={},
+#   plan={}, todos=[], error=None, hitl_pending=None, trace=[],
+#   session_memory={...}, memory_context={...}
 ```
 
 ### 9.2 세션 완료 시 메모리 압축
@@ -559,6 +563,7 @@ interface ErrorResponse {
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
 | 1.1 | 2026-04-10 | §12 화면-에이전트 연결 매트릭스 추가 |
+| 1.2 | 2026-04-22 | §8.4 Execution Layer I/O 갱신 — 입력을 `ready_todos` 묶음 단위로 변경, `determine_strategy()` 자동 결정(SINGLE/FAN_OUT/PARALLEL/SEQUENTIAL) 및 SWARM 폴백 명시. §9.1 `create_initial_state()` 사용으로 전환, `client_id`/`user_id`/`session_memory` 주입 반영. |
 
 ---
 

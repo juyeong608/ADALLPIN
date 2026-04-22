@@ -1,6 +1,6 @@
 # WebSocket Protocol Specification — ADALLPIN POC
 
-**Version**: 1.1 | **Date**: 2026-04-10 | **Status**: Active — POC
+**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [WEBSOCKET_PROTOCOL.md](WEBSOCKET_PROTOCOL.md) (v3.2)
@@ -296,13 +296,12 @@ interface BaseMessage {
     "plan_id": "plan_uuid_001",
     "version": 1,
     "status": "pending_approval",
-    "strategy": "sequential",
     "todos": [
-      { "id": "todo_001", "task": "네이버 데이터 수집", "tool": "naver_collector", "status": "pending", "priority": 1, "depends_on": [] },
-      { "id": "todo_002", "task": "텍스트 전처리", "tool": "text_preprocessor", "status": "pending", "priority": 2, "depends_on": ["todo_001"] },
-      { "id": "todo_003", "task": "키워드 추출", "tool": "keyword_extractor", "status": "pending", "priority": 3, "depends_on": ["todo_002"] },
-      { "id": "todo_004", "task": "트렌드 분석", "tool": "trend_detector", "status": "pending", "priority": 4, "depends_on": ["todo_003"] },
-      { "id": "todo_005", "task": "인사이트 도출", "tool": "insight_extractor", "status": "pending", "priority": 5, "depends_on": ["todo_004"] }
+      { "id": "todo_001", "agent": "collection_agent",    "task": "네이버 데이터 수집", "tool": "naver_collector",    "status": "pending", "priority": 1, "depends_on": [] },
+      { "id": "todo_002", "agent": "preprocessing_agent", "task": "텍스트 전처리",     "tool": "text_preprocessor",  "status": "pending", "priority": 2, "depends_on": ["todo_001"] },
+      { "id": "todo_003", "agent": "analysis_agent",      "task": "키워드 추출",       "tool": "keyword_extractor",  "status": "pending", "priority": 3, "depends_on": ["todo_002"] },
+      { "id": "todo_004", "agent": "analysis_agent",      "task": "트렌드 분석",       "tool": "trend_detector",     "status": "pending", "priority": 4, "depends_on": ["todo_003"] },
+      { "id": "todo_005", "agent": "analysis_agent",      "task": "인사이트 도출",     "tool": "insight_extractor",  "status": "pending", "priority": 5, "depends_on": ["todo_004"] }
     ],
     "dependency_graph": {
       "todo_001": [], "todo_002": ["todo_001"], "todo_003": ["todo_002"],
@@ -312,6 +311,11 @@ interface BaseMessage {
   }
 }
 ```
+
+> **변경 사항 (v1.2):**
+> - `plan.strategy` 필드 제거 — Execution Layer가 매 Step마다 DAG로 자동 결정 (DM §2.6)
+> - `todo.agent` 필드 추가 — 7개 실행 에이전트 중 하나 (DM §6.1)
+> - `todo.layer` / `retry_count` / `max_retries` 제거 — POC는 재시도 미지원 (DM §6.1)
 
 #### plan_approved
 
@@ -340,6 +344,7 @@ interface BaseMessage {
   "timestamp": "2026-04-06T10:00:10Z",
   "data": {
     "todo_id": "todo_001",
+    "agent": "collection_agent",
     "task": "네이버 데이터 수집",
     "tool": "naver_collector",
     "status": "in_progress",
@@ -1114,10 +1119,13 @@ class WebSocketCallbackHandler:
         await self._send_stream("layer_complete", data)
 
     async def on_plan_generated(self, plan: "Plan"):
+        # Plan.strategy는 v1.2부터 제거됨 — Execution Layer가 Step마다 결정.
         plan_dict = plan.model_dump(by_alias=True)
+        plan_dict.pop("strategy", None)  # 혹시 남아있으면 제거 (하위호환)
         plan_dict["todos"] = [
-            {"id": t["id"], "task": t["task"], "tool": t["tool"],
-             "status": t["status"], "priority": t.get("priority", 5),
+            {"id": t["id"], "agent": t.get("agent", ""), "task": t["task"],
+             "tool": t["tool"], "status": t["status"],
+             "priority": t.get("priority", 5),
              "depends_on": t.get("depends_on", [])}
             for t in plan_dict.get("todos", [])
         ]
@@ -1131,10 +1139,11 @@ class WebSocketCallbackHandler:
 
     # ─── Execution 이벤트 ───
 
-    async def on_todo_started(self, todo_id: str, task: str, tool: str,
-                               estimated_duration_sec: int = 300):
+    async def on_todo_started(self, todo_id: str, agent: str, task: str,
+                               tool: str, estimated_duration_sec: int = 300):
+        # agent: 7개 실행 에이전트 중 하나 (DM §6.1 TodoItem.agent)
         await self._send_stream("todo_started", {
-            "todo_id": todo_id, "task": task, "tool": tool,
+            "todo_id": todo_id, "agent": agent, "task": task, "tool": tool,
             "status": "in_progress",
             "estimated_duration_sec": estimated_duration_sec,
         })
@@ -1621,6 +1630,7 @@ async def stream_endpoint(
 | 버전 | 날짜 | 변경 내용 |
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티플렉싱, step_preview, memory_compressed, HITL 큐잉, 멀티세션 resume |
+| 1.2 | 2026-04-22 | `plan_generated` payload에서 `plan.strategy` 제거 (Execution Layer 자동결정). Todo payload에 `agent` 필드 추가. `todo.layer`/`retry_count`/`max_retries` 제거. `on_plan_generated`/`on_todo_started` 백엔드 핸들러 시그니처 갱신. |
 
 ---
 
