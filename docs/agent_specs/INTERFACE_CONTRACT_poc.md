@@ -1,6 +1,6 @@
 # Interface Contract — ADALLPIN POC
 
-**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
+**Version**: 1.3 | **Date**: 2026-04-22 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) (v3.2)
@@ -389,7 +389,7 @@ POC: AE당 2개 고정
                                  (각 Tool 완료 시)
 ```
 
-### 8.2 Cognitive Layer I/O
+### 8.2 Cognitive Layer I/O — V3 (v1.3)
 
 ```python
 # 입력
@@ -398,19 +398,56 @@ class CognitiveInput:
     language: str = "ko"
     long_term_memories: List[dict] = []  # 관련 장기 기억
 
+# 내부 처리 (Cognitive V3, 2026-04-11):
+#   ① 입력 정규화 — 은어 7개 + 용어 12개 정규화 → normalized_input
+#   ② 의도 분류 — Category 15종 + Entity 10종 추출 + Few-shot 7개
+#   ③ validator (cognitive/validator.py) — 3종 검증:
+#        · confidence ≥ 0.5
+#        · category별 필수 엔티티 존재
+#        · agent ↔ category 일관성
+#   ④ 재분류 루프 — 검증 실패 시 최대 2회 재분류
+#   ⑤ clarifier V3 (cognitive/clarifier.py) — 모호성 규칙 7개로 판정
+
 # 출력 → AgentState.cognitive_result
 # 타입: CognitiveOutput — DATA_MODELS_poc §5.2
+#   intent: {category, normalized_input, entities, ...}
+#   requires_clarification, clarification_question, clarification_rule_id
+#   reclassification_count, validation_passed, validation_failures
+
+# 라우팅:
+#   requires_clarification=True → goto="response"  ★ Planning 스킵
+#   validation 최종 실패         → goto="__end__" (error 기록)
+#   정상                         → goto="planning"
 ```
 
-### 8.3 Planning Layer I/O
+### 8.3 Planning Layer I/O — V3 (v1.3)
 
 ```python
 # 입력
 class PlanningInput:
-    intent: Intent
+    intent: Intent              # category + normalized_input + entities 포함
     suggested_tools: List[str] = []
 
+# 내부 처리 (Planning V3, 2026-04-11):
+#   Step 1: macro plan 생성 (LLM)
+#     — Intent를 큰 단위 작업 리스트로 분해
+#     — 예: ["데이터 수집", "전처리", "감성 분석", "인사이트", "보고서"]
+#
+#   Step 2: Todo 분해 (LLM + ToolRegistry 카탈로그)
+#     — 각 큰 단위를 TodoItem(tool, tool_params, depends_on, agent)으로 분해
+#     — ToolRegistry 카탈로그 동적 주입 (planning.yaml V3)
+#
+#   Step 3: validator (planning/validator.py) — 4단계 검증:
+#     1) 구조 검증 — id/tool/tool_params 필수
+#     2) Tool 유효성 — 카탈로그 존재
+#     3) DAG — 순환 없음 + 유효 todo_id 참조
+#     4) 논리 순서 — 수집→전처리→분석→보고서
+#
+#   재생성 루프: 검증 실패 시 Step 2로 돌아가 재생성 (최대 2회)
+#              초과 시 error 기록 후 중단
+
 # 출력 → AgentState.plan + AgentState.todos
+#       + planning_result.generation_trace (PlanGenerationTrace — DM §7.2)
 ```
 
 ### 8.4 Execution Layer I/O
@@ -564,6 +601,7 @@ interface ErrorResponse {
 | 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
 | 1.1 | 2026-04-10 | §12 화면-에이전트 연결 매트릭스 추가 |
 | 1.2 | 2026-04-22 | §8.4 Execution Layer I/O 갱신 — 입력을 `ready_todos` 묶음 단위로 변경, `determine_strategy()` 자동 결정(SINGLE/FAN_OUT/PARALLEL/SEQUENTIAL) 및 SWARM 폴백 명시. §9.1 `create_initial_state()` 사용으로 전환, `client_id`/`user_id`/`session_memory` 주입 반영. |
+| 1.3 | 2026-04-22 | **Cognitive V3 / Planning V3 반영 (4/11 패치).** §8.2 Cognitive Layer I/O 확장 — 입력 정규화(은어 7/용어 12), Category 15종/Entity 10종, validator 3종(confidence≥0.5/필수엔티티/일관성), 재분류 루프(최대 2회), clarifier 모호성 규칙 7개, **모호 시 `goto="response"` (Planning 스킵)** 라우팅 규칙 명시. §8.3 Planning Layer I/O 확장 — 3단계 생성(macro → Todo 분해 → validator), planning/validator 4단계 검증(구조/Tool 유효성/DAG/논리순서) + 재생성 루프(최대 2회), `planning_result.generation_trace`(DM §7.2 PlanGenerationTrace) 출력 명시. |
 
 ---
 

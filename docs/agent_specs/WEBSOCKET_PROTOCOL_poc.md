@@ -1,6 +1,6 @@
 # WebSocket Protocol Specification — ADALLPIN POC
 
-**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
+**Version**: 1.3 | **Date**: 2026-04-22 | **Status**: Active — POC
 
 > **이 문서의 모든 타입/Enum은 [DATA_MODELS_poc.md](DATA_MODELS_poc.md)를 참조합니다.**
 > 기준 문서: [WEBSOCKET_PROTOCOL.md](WEBSOCKET_PROTOCOL.md) (v3.2)
@@ -277,12 +277,35 @@ interface BaseMessage {
   "timestamp": "2026-04-06T10:00:02Z",
   "data": {
     "layer": "cognitive",
-    "result": { "agent": "collection_agent", "confidence": 0.92 },
+    "result": {
+      "agent": "collection_agent",
+      "category": "sentiment_analysis",
+      "confidence": 0.92,
+      "reclassification_count": 0,
+      "validation_passed": true,
+      "requires_clarification": false
+    },
     "duration_ms": 1200,
     "next_layer": "planning"
   }
 }
 ```
+
+> **`layer_complete` payload 확장 (v1.3, Cognitive/Planning V3 반영):**
+>
+> | Layer | `result` 추가 필드 | 의미 |
+> |---|---|---|
+> | `cognitive` | `category` | 15종 도메인 특화 카테고리 (DM §5.1) |
+> | `cognitive` | `reclassification_count` | 0~2 — validator 실패로 재분류한 횟수 |
+> | `cognitive` | `validation_passed` | validator 3종 통과 여부 |
+> | `cognitive` | `requires_clarification` | true면 `next_layer: "response"` (Planning 스킵) |
+> | `cognitive` | `clarification_rule_id` | 모호성 규칙 ID (7개 중) — requires_clarification=true일 때만 |
+> | `planning` | `generation_trace.step1_macro` | 큰 단위 작업 리스트 요약 |
+> | `planning` | `generation_trace.step2_todos_count` | 분해된 Todo 개수 |
+> | `planning` | `generation_trace.validation.retries` | 재생성 횟수 (0~2) |
+> | `planning` | `generation_trace.validation.failures` | 실패한 검증 종류 목록 |
+>
+> FE는 이 확장 필드를 "Layer Inspector" 패널에서 디버그 뷰로 노출 가능.
 
 #### plan_generated / plan_approved
 
@@ -925,6 +948,106 @@ ws/hitl:
   // FE: priority 기준으로 session_002(urgent)를 먼저 표시
   // AE가 session_002 승인 → session_001 검토 순서로 처리
 ```
+
+### 8.3 시나리오 C: Cognitive 모호 → Response 직행 (Planning 스킵) ★ v1.3
+
+```
+사용자 입력: "분석해줘" (브랜드/기간 모두 누락)
+
+ws/stream:
+
+  workflow_started    { session_id: "session_001", user_input: "분석해줘" }
+  layer_start         { session_id: "session_001", layer: "cognitive" }
+
+  // Cognitive V3 validator 3종 통과하지만 clarifier가 모호성 감지
+  layer_complete      {
+    session_id: "session_001",
+    layer: "cognitive",
+    result: {
+      category: "general_chat",
+      confidence: 0.40,
+      reclassification_count: 1,       // 1회 재분류 후 포기
+      validation_passed: true,
+      requires_clarification: true,
+      clarification_rule_id: "missing_target"   // 모호성 규칙 #1
+    },
+    next_layer: "response"             // ★ Planning 스킵
+  }
+
+  // Planning 단계 건너뛰고 바로 Response 진입
+  layer_start         { session_id: "session_001", layer: "response" }
+  token_stream × N    { session_id: "session_001", layer: "response" }
+  complete            {
+    session_id: "session_001",
+    response: {
+      format: "text",
+      text: "어떤 브랜드/제품의 리뷰를 어느 기간 동안 분석할까요?"
+    }
+  }
+```
+
+> **포인트:**
+> - `plan_generated` 이벤트 없음 (Planning 진입 안 함)
+> - `todo_started`/`todo_completed` 이벤트 없음 (Execution 진입 안 함)
+> - `memory_compressed` 이벤트 없음 (대화 1턴으로 종료, 다음 턴에서 새 입력으로 재시작)
+> - FE는 `next_layer: "response"` + `requires_clarification: true`를 보고 "명확화 질문 대화 턴"으로 렌더링
+
+### 8.4 시나리오 D: Planning validator 재생성 루프 (v1.3)
+
+```
+ws/stream:
+
+  layer_start         { session_id: "session_001", layer: "planning" }
+  layer_complete      {
+    session_id: "session_001",
+    layer: "planning",
+    result: {
+      generation_trace: {
+        step1_macro:       { steps: ["수집","전처리","분석","리포트"] },
+        step2_todos_count: 5,
+        validation: {
+          structural: true,
+          tool_validity: true,
+          dag: false,                       // 순환 의존성 발견
+          logical_order: true,
+          retries: 1,                       // 1회 재생성 후 통과
+          failures: ["dag_cycle_todo_003→todo_001"]
+        }
+      }
+    },
+    next_layer: "execution"
+  }
+```
+
+### 8.5 시나리오 E: interrupt resume 실패 (v1.3)
+
+> Sprint 12 interrupt 구조에서 Checkpoint 복원 실패 시 FE에 에러 알림.
+
+```json
+{
+  "type": "error",
+  "session_id": "session_001",
+  "message_id": "sess001_intr_err",
+  "timestamp": "2026-04-19T10:00:00Z",
+  "data": {
+    "code": "INTERRUPT_RESUME_FAILED",
+    "message": "HITL 응답 수신 후 Checkpoint 복원에 실패했습니다.",
+    "details": {
+      "hitl_request_id": "hitl_uuid_001",
+      "stage": "plan_review",
+      "reason": "checkpoint_not_found"
+    }
+  }
+}
+```
+
+| 에러 코드 | 의미 | FE 대응 |
+|----------|------|---------|
+| `INTERRUPT_RESUME_FAILED` | interrupt 응답 후 Checkpoint 복원 실패 | 토스트 알림 + 사용자에게 재시작 권유 |
+| `INTERRUPT_PAYLOAD_INVALID` | graph_state.tasks에서 interrupt payload 추출 실패 | 토스트 알림 + 모달 닫기 |
+| `INTERRUPT_TIMEOUT` | hitl 응답 wait_minutes 초과 | default_action 실행 (§6.4 hitl_timeout) |
+
+> 에러 발생 시 연결은 유지되며, 사용자는 새 채팅을 시작하거나 기존 세션을 취소할 수 있다.
 
 ---
 
@@ -1631,6 +1754,7 @@ async def stream_endpoint(
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티플렉싱, step_preview, memory_compressed, HITL 큐잉, 멀티세션 resume |
 | 1.2 | 2026-04-22 | `plan_generated` payload에서 `plan.strategy` 제거 (Execution Layer 자동결정). Todo payload에 `agent` 필드 추가. `todo.layer`/`retry_count`/`max_retries` 제거. `on_plan_generated`/`on_todo_started` 백엔드 핸들러 시그니처 갱신. |
+| 1.3 | 2026-04-22 | **Cognitive V3 / Planning V3 / interrupt 오류 관측 (4/11·4/18·4/19 패치).** (1) `layer_complete` payload 확장 — cognitive는 `category`/`reclassification_count`/`validation_passed`/`requires_clarification`/`clarification_rule_id`, planning은 `generation_trace`(step1 macro / step2 todos_count / validation.retries & failures) 노출. (2) §8.3 시나리오 C 신설 — "Cognitive 모호 → Response 직행 (Planning 스킵)" 흐름. (3) §8.4 시나리오 D 신설 — Planning validator 재생성 루프(최대 2회) 관측 예시. (4) §8.5 시나리오 E 신설 — `INTERRUPT_RESUME_FAILED`/`INTERRUPT_PAYLOAD_INVALID`/`INTERRUPT_TIMEOUT` 에러 이벤트 명시 (Sprint 12 interrupt 오류 대응). |
 
 ---
 

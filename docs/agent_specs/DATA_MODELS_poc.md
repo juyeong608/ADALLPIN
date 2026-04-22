@@ -1,6 +1,6 @@
 # Data Models Specification — ADALLPIN POC
 
-**Version**: 1.2 | **Date**: 2026-04-22 | **Status**: Active — POC
+**Version**: 1.3 | **Date**: 2026-04-22 | **Status**: Active — POC
 **기준 문서**: [DATA_MODELS.md](DATA_MODELS.md) (v3.2), [Graph State 명세서](../main_gratph_state_명세서_260401.md), [ERD v2](../ADALLPIN_ERD_v2.md)
 
 > **POC 범위**: collection_agent, preprocessing_agent, analysis_agent, report_agent, pdf_agent, image_creation_agent, video_creation_agent, 공유 Tool
@@ -464,6 +464,137 @@ PocToolLiteral = Literal[
 ]
 ```
 
+### 3.3 Tool I/O Pydantic 도메인 타입 — `models/domain.py`
+
+> v1.3 신규 — 4/14 패치에서 8개 POC Tool 실구현과 함께 도입된
+> Tool 간 데이터 계약. 각 Tool은 이 타입들을 입출력으로 받고 넘긴다.
+
+```python
+from typing import Literal, List, Optional
+from pydantic import BaseModel, Field, field_validator
+
+# ─── Literal 타입 ───
+
+Sentiment  = Literal["positive", "neutral", "negative"]
+Importance = Literal["high", "medium", "low"]
+
+# ─── 리뷰/텍스트 체인 ───
+
+class Review(BaseModel):
+    """원시 리뷰 — naver_collector 출력"""
+    id: str
+    source: str                  # "naver" | "youtube" | ...
+    brand: str
+    text: str
+    rating: Optional[float] = None
+    author: Optional[str] = None
+    posted_at: Optional[str] = None
+    url: Optional[str] = None
+    metadata: dict = Field(default_factory=dict)
+
+class NormalizedReview(BaseModel):
+    """통일 스키마 리뷰 — format_normalizer 출력"""
+    id: str
+    source: str
+    brand: str
+    text: str                    # 공통 text 필드로 통일
+    rating: Optional[float] = None
+    posted_at: Optional[str] = None
+    language: Optional[str] = None
+    is_sponsored: bool = False
+
+class CleanedText(BaseModel):
+    """클렌징된 텍스트 — text_preprocessor 출력"""
+    id: str
+    source: str
+    original_text: str
+    cleaned_text: str
+    is_sponsored: bool = False
+    language: str = "ko"
+    is_valid: bool = True        # 길이/언어 필터 통과 여부
+    cleaned_at: str
+
+# ─── 분석 결과 ───
+
+class SentimentItem(BaseModel):
+    """개별 감성 분석 결과 — sentiment_analyzer 출력 1건"""
+    id: str
+    sentiment: Sentiment
+    score: float = Field(ge=-1.0, le=1.0)
+    confidence: float = Field(ge=0.0, le=1.0)
+    evidence: Optional[str] = None
+
+class SentimentDistribution(BaseModel):
+    """감성 분포 퍼센트 — 합계 100 검증"""
+    positive: float = Field(ge=0.0, le=100.0)
+    neutral:  float = Field(ge=0.0, le=100.0)
+    negative: float = Field(ge=0.0, le=100.0)
+    total_count: int = 0
+
+    @field_validator("negative")
+    @classmethod
+    def _sum_100(cls, v, info):
+        s = info.data.get("positive", 0) + info.data.get("neutral", 0) + v
+        if not (99.0 <= s <= 101.0):   # 반올림 오차 허용
+            raise ValueError(f"distribution sum must be ~100, got {s}")
+        return v
+
+class KeywordItem(BaseModel):
+    """키워드 + 빈도 + 순위 — keyword_extractor 출력 1건"""
+    keyword: str
+    frequency: int = Field(ge=0)
+    rank: int = Field(ge=1)
+
+class Insight(BaseModel):
+    """LLM 인사이트 — insight_extractor 출력 1건"""
+    title: str
+    description: str
+    importance: Importance
+    evidence: List[str] = Field(default_factory=list)
+
+# ─── 광고 성과/소재 ───
+
+class ChannelPerformance(BaseModel):
+    """매체별 광고 성과 — 성과 집계 출력"""
+    channel: str                 # "naver" | "meta" | "kakao" | "google"
+    impressions: int = 0
+    clicks: int = 0
+    conversions: int = 0
+    spend: float = 0.0
+    ctr: Optional[float] = None  # 분모 0이면 None
+    cvr: Optional[float] = None
+    roas: Optional[float] = None
+
+class Creative(BaseModel):
+    """광고 소재 상세 — mock_data_creatives.csv 매핑"""
+    creative_id: str
+    campaign_id: str
+    channel: str
+    headline: Optional[str] = None
+    copy_text: Optional[str] = None
+    status: str = "active"
+    ctr: Optional[float] = None
+    cvr: Optional[float] = None
+    cpc: Optional[float] = None
+    roas: Optional[float] = None
+    frequency: Optional[float] = None   # 소재 피로도
+    ai_score: Optional[float] = None    # POC-05 품질 점수
+    ab_test_group: Optional[str] = None
+```
+
+### 3.4 Tool → 도메인 타입 매핑
+
+| Tool | 입력 타입 | 출력 타입 |
+|------|---------|---------|
+| `naver_collector` | (params) | `list[Review]` |
+| `format_normalizer` | `list[Review]` | `list[NormalizedReview]` |
+| `text_preprocessor` | `list[NormalizedReview]` | `list[CleanedText]` |
+| `sentiment_analyzer` | `list[CleanedText]` | `{items: list[SentimentItem], distribution: SentimentDistribution}` |
+| `keyword_extractor` | `list[CleanedText]` | `list[KeywordItem]` |
+| `insight_extractor` | `dict` (분석 결과) | `list[Insight]` |
+| `report_writer` | `dict` (insights + perf) | `str` (보고서 텍스트) |
+| `summary_generator` | `dict` | `str` (1문장 요약) |
+
 ---
 
 ## 4. Chat Session & Memory Models
@@ -567,32 +698,72 @@ class LongTermMemory(BaseModel):
 
 ## 5. Intent Models
 
-### 5.1 Intent — POC
+### 5.1 Intent — POC (v1.3 Cognitive V3 반영)
 
 ```python
 class Intent(BaseModel):
     """POC 의도 분류 — 에이전트 라우팅에 사용"""
     agent: PocAgent              # 어떤 에이전트가 처리할지
+    category: str = ""           # ★ v1.3 — 15종 도메인 특화 카테고리 중 하나
     task_description: str        # 작업 설명 (LLM이 생성)
     confidence: float = Field(ge=0.0, le=1.0)
-    entities: List[Dict[str, Any]] = Field(default_factory=list)
+    entities: List[Dict[str, Any]] = Field(default_factory=list)  # 10종 엔티티
     raw_input: str = ""
+    normalized_input: str = ""   # ★ v1.3 — 은어/용어 정규화 후 입력
     language: str = "ko"
 
     model_config = {"frozen": True}
 ```
 
-### 5.2 CognitiveOutput — POC
+> **Category 15종 (Cognitive V3, 2026-04-11):**
+> `roas_analysis`, `creative_analysis`, `ab_test`, `keyword_optimization`,
+> `creative_quality`, `kpi_forecast`, `trend_detection`, `sentiment_analysis`,
+> `report_generation`, `image_generation`, `video_storyboard`,
+> `data_collection`, `cost_optimization`, `budget_allocation`, `general_chat`
+
+> **Entity 10종:** `brand`, `product`, `channel`, `period`,
+> `campaign_id`, `creative_id`, `keyword`, `budget`, `target_audience`, `metric`
+
+> **입력 정규화 규칙 (Cognitive V3):**
+> - 은어 7개: `"삼전"→"삼성전자"`, `"쿠팡플"→"쿠팡 플레이"` 등
+> - 용어 12개: `"광고 효율"→"ROAS"`, `"전환율"→"CVR"`, `"클릭률"→"CTR"` 등
+> - `raw_input`은 원문 보존, `normalized_input`에 변환 결과 저장
+
+### 5.2 CognitiveOutput — POC (v1.3)
 
 ```python
 class CognitiveOutput(BaseModel):
-    """Cognitive Layer 출력"""
+    """Cognitive Layer 출력 — V3 검증/재분류 메타 포함"""
     intent: Intent
     requires_clarification: bool = False
     clarification_question: Optional[str] = None
-    suggested_tools: List[str] = Field(default_factory=list)  # PocTool 값
-    long_term_context: Optional[str] = None  # 장기 기억에서 가져온 관련 컨텍스트
+    clarification_rule_id: Optional[str] = None  # ★ v1.3 — 모호성 규칙 ID (7개 중)
+    suggested_tools: List[str] = Field(default_factory=list)
+    long_term_context: Optional[str] = None
+
+    # ★ v1.3 — validator/재분류 메타
+    reclassification_count: int = 0  # 0~2 (최대 2회 재분류)
+    validation_passed: bool = True   # confidence/필수엔티티/일관성 검증 결과
+    validation_failures: List[str] = Field(default_factory=list)  # 실패 사유
 ```
+
+> **Cognitive validator 검증 3종 (cognitive/validator.py):**
+> 1. **confidence**: `intent.confidence ≥ 0.5` (미만 → 재분류 최대 2회)
+> 2. **필수 엔티티**: category별 required_any_of (예: `creative_analysis`는 `creative_id`나 `campaign_id` 필수)
+> 3. **일관성**: `agent` ↔ `category` 조합 유효성
+
+> **모호성 규칙 7개 (cognitive/clarifier.py V3):**
+> 1. 브랜드/제품 정보 누락
+> 2. 기간(period) 누락 (분석/리포트 계열)
+> 3. 채널(channel) 모호 ("모든 매체" vs 특정 매체)
+> 4. 분석 대상 불명확
+> 5. 출력 형식 불명확 (text/pdf/image 중 선택)
+> 6. 수치 조건 누락 (threshold, 기간 범위)
+> 7. 광고주(client) 누락 (멀티 브랜드 AE의 경우)
+
+> **라우팅 (§2 Overview 참조):**
+> `requires_clarification=True` → `goto="response"` (**Planning 스킵**)
+> 명확화 질문을 Response가 그대로 사용자에게 반환.
 
 ---
 
@@ -745,6 +916,46 @@ class Plan(BaseModel):
 > (예: Step 1은 FAN_OUT, Step 2는 SEQUENTIAL).
 > Plan에 단일 값으로 저장하면 부정확하므로, **Execution Layer가 매 Step마다
 > `ready_todos` 기반으로 `determine_strategy()`를 호출**하여 결정한다.
+
+### 7.2 PlanGenerationTrace — Planning V3 (v1.3 신규)
+
+> Planning Layer V3 (2026-04-11) 3단계 생성 프로세스의 추적 메타.
+> 디버깅 + 재생성 루프 통계에 사용. Plan과 분리 보관 (planning_result 내부).
+
+```python
+class PlanGenerationTrace(BaseModel):
+    """Planning 3단계 생성 프로세스 추적 — planning/validator.py V3"""
+    # Step 1: macro plan (큰 단위 계획)
+    macro_plan: Dict[str, Any] = Field(default_factory=dict)
+    # { input: Intent요약, output: list[str] 큰 단위, duration_ms: int }
+
+    # Step 2: Todo 분해
+    todo_decomposition: Dict[str, Any] = Field(default_factory=dict)
+    # { input: "N개 큰 단위 + ToolRegistry 카탈로그",
+    #   output: "TodoItem N개", duration_ms: int }
+
+    # Step 3: validator 검증 (4단계)
+    validation: Dict[str, Any] = Field(default_factory=dict)
+    # { structural: bool,    # 모든 Todo에 id/tool/params 존재
+    #   tool_validity: bool, # tool이 카탈로그에 존재
+    #   dag: bool,           # 순환 의존성 없음
+    #   logical_order: bool, # 수집→전처리→분석→보고서 순서
+    #   retries: int,        # 재생성 횟수 (0~2)
+    #   failure_reasons: list[str],
+    #   duration_ms: int }
+
+    # Todo별 Tool 선정 근거 (LLM이 제공)
+    tool_selection_reason: Dict[str, str] = Field(default_factory=dict)
+    # { todo_id: "선택 근거 자연어" }
+```
+
+> **Planning V3 검증 4단계 (planning/validator.py):**
+> 1. **구조 검증** — id/tool/tool_params 필수 필드 존재
+> 2. **Tool 유효성** — tool 이름이 Tool 카탈로그에 존재
+> 3. **DAG** — depends_on 순환 없음 + 유효 todo_id 참조
+> 4. **논리 순서** — 전처리 Todo가 수집 Todo 뒤에, 분석이 전처리 뒤에, 보고서/이미지가 분석 뒤에
+>
+> **재생성 루프:** 구조/DAG 실패 → Step 2로 돌아가 재생성 (최대 2회). 초과 시 `error` 기록 후 중단.
 
 ---
 
@@ -1166,10 +1377,11 @@ Table long_term_memories {
 - [Graph State 명세서](../main_gratph_state_명세서_260401.md) — AgentState 기준
 - [ERD v2](../ADALLPIN_ERD_v2.md) — DB 스키마
 - [MOCK_DATA_SPEC_poc.md](MOCK_DATA_SPEC_poc.md) — POC Mock 데이터 스키마 (블루밤글로우 4채널 RAW, 정규화 매핑, KPI 공식 등)
+- [data/mock/mock_data_description.md](../../data/mock/mock_data_description.md) — **블루밍글로우 Mock CSV 13종 인벤토리** (company_info, products, campaigns, creatives, channel_performance, daily_performance, conversion_funnel, ab_tests, budget_allocation, keyword_performance, retention, review_trends)
 
 ---
 
-*Last Updated: 2026-04-22 | Version 1.2 — ExecutionStrategy FAN_OUT/CYCLIC/SWARM 추가 및 SWARM 재정의, TodoItem.agent 추가/layer·retry 제거, Plan.strategy·get_todos_by_layer 제거, ExecutionContext Optional 완화 + session_memory default, AgentState client_id/user_id/session_memory 추가, create_initial_state 시그니처 갱신*
+*Last Updated: 2026-04-22 | Version 1.3 — §3.3/3.4 Tool I/O Pydantic 도메인 타입(10종) 신설, Intent에 category(15종)/normalized_input 추가, CognitiveOutput에 validator/재분류/clarification_rule_id 추가, §7.2 PlanGenerationTrace 신설(Planning V3 3단계 + 4종 검증), data/mock CSV 참조 추가*
 
 ---
 
@@ -1180,3 +1392,4 @@ Table long_term_memories {
 | 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
 | 1.1 | 2026-04-10 | Agent 7종 재편, Tool 34종 확장, mock 데이터 스키마 참조 |
 | 1.2 | 2026-04-22 | ExecutionStrategy: FAN_OUT/CYCLIC/SWARM 추가 (SWARM=의사결정 실험 도구, MVP 제거 예정, Execution은 SEQUENTIAL 폴백). TodoItem: `agent` 필드 추가, `layer`/`retry_count`/`max_retries` 제거, `with_error()` 재시도 로직 삭제. Plan: `strategy` 필드 제거, `get_todos_by_layer()` 제거, `get_todo_statistics()`에서 ml_todos/biz_todos 키 제거. ExecutionContext: `client_id`/`user_id` Optional 완화, `session_memory` default factory. AgentState: `client_id`/`user_id`/`session_memory` 필드 추가. `create_initial_state()` 시그니처에 `client_id`/`user_id` 파라미터 추가. |
+| 1.3 | 2026-04-22 | **Cognitive V3 / Planning V3 / Tool I/O 타입 반영 (4/11·4/14 패치).** (1) §3.3 **Tool I/O Pydantic 도메인 타입 10종** 신규 — `Review`/`NormalizedReview`/`CleanedText`/`SentimentItem`/`SentimentDistribution`(합=100 검증)/`KeywordItem`/`Insight`/`ChannelPerformance`/`Creative` + `Sentiment`·`Importance` Literal. §3.4 Tool → 도메인 타입 매핑 8종. (2) §5.1 Intent에 `category`(15종 도메인 특화), `normalized_input`(은어 7/용어 12 정규화) 추가. 은어/용어/엔티티 10종 명시. (3) §5.2 CognitiveOutput에 `reclassification_count`(≤2), `validation_passed`, `validation_failures`, `clarification_rule_id` 추가. cognitive/validator 3종 검증, clarifier 모호성 규칙 7개 명시. 모호 시 goto=response(Planning 스킵) 라우팅 규칙. (4) §7.2 `PlanGenerationTrace` 신설 — Planning V3 3단계(macro→todo→validator) + 검증 4단계(구조/Tool/DAG/논리순서) + 재생성 루프(최대 2회). (5) Related Documents에 `data/mock/mock_data_description.md` 참조 추가. |
