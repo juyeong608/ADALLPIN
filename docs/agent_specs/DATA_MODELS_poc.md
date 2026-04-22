@@ -1,588 +1,493 @@
 # Data Models Specification — ADALLPIN POC
 
-**Version**: 1.3 | **Date**: 2026-04-22 | **Status**: Active — POC
-**기준 문서**: [DATA_MODELS.md](DATA_MODELS.md) (v3.2), [Graph State 명세서](../main_gratph_state_명세서_260401.md), [ERD v2](../ADALLPIN_ERD_v2.md)
+**Version**: 2.0.1 | **Date**: 2026-04-22 | **Status**: Active — POC (v2 architecture)
+**기준 코드**: `backend/app/dream_agent/` (Sprint 0~13 Foundation 반영)
+
+> **v2.0 Breaking Change**: v1.3까지는 "Intent 기반 4-Layer" 아키텍처였으나, Sprint 6~13을 거치며 코드가 **"StructuredQuery 기반 v2 아키텍처"**로 전환되었다. 본 문서는 **현재 코드와 1:1 매핑**을 목표로 전면 재작성된 버전이다.
+>
+> v1 레거시 정의(Intent, CognitiveOutput, Category 15종, cognitive_result/planning_result/execution_results/response_result 필드, create_initial_state 헬퍼)는 삭제되었다. 과거 기록은 Change Log 및 Git 히스토리(v1.3 이하)를 참고.
 
 > **POC 범위**: collection_agent, preprocessing_agent, analysis_agent, report_agent, pdf_agent, image_creation_agent, video_creation_agent, 공유 Tool
-> **제외**: fallback, fail 재시도, 실시간 모니터링 (anomaly_detector), SWARM/CYCLIC 전략
+> **제외**: fallback, fail 재시도, 실시간 모니터링 (anomaly_detector), SWARM 런타임 실행
 
 ---
 
 ## 목차
 
 1. [Overview](#1-overview)
-2. [Core Enums — POC](#2-core-enums--poc)
+2. [Core Enums](#2-core-enums)
 3. [Agent & Tool 정의](#3-agent--tool-정의)
 4. [Chat Session & Memory Models](#4-chat-session--memory-models)
-5. [Intent Models](#5-intent-models)
+5. [StructuredQuery (Cognitive 출력)](#5-structuredquery-cognitive-출력)
 6. [Todo Models](#6-todo-models)
-7. [Plan Models](#7-plan-models)
-8. [Execution Models](#8-execution-models) 
+7. [Plan Models (Planning 출력)](#7-plan-models-planning-출력)
+8. [Execution Models](#8-execution-models)
 9. [Step Preview Models](#9-step-preview-models)
 10. [Response Models](#10-response-models)
 11. [HITL Models](#11-hitl-models)
-12. [AgentState — POC](#12-agentstate--poc)
-13. [Reducers — POC](#13-reducers--poc)
+12. [AgentState](#12-agentstate)
+13. [Reducers](#13-reducers)
 14. [Validation Rules](#14-validation-rules)
 
 ---
 
 ## 1. Overview
 
-ADALLPIN POC의 AI 에이전트 파이프라인 데이터 모델을 정의합니다.
+ADALLPIN POC의 AI 에이전트 파이프라인 데이터 모델을 정의합니다. 본 문서의 모델은 **`backend/app/dream_agent/` 하위의 실제 Pydantic/TypedDict 구현과 1:1 매핑**됩니다.
 
-> **네이밍 규칙 — session_id vs agent_session_id:**
-> - `session_id` = `chat_sessions.id` — 채팅방 식별자 (FE/사용자 컨텍스트). 본 문서와 POC API/WS에서 사용.
-> - `agent_session_id` = `agent_sessions.id` — LangGraph 실행 세션 (BE/에이전트 컨텍스트). ERD FK에서 사용.
-> - 이 둘은 **서로 다른 테이블**이며, 하나의 chat_session에서 여러 agent_session이 생성될 수 있다.
+### 1.1 v2 아키텍처 요약
 
-### 1.1 POC vs Full 차이점
+```
+사용자 자연어 입력
+  │
+  ▼
+Cognitive Layer  ── cognitive_stage() ──→ StructuredQuery
+  │                                        (targets/goal/tasks/meta)
+  ▼
+Planning Layer   ── planning_stage() ──→ Plan
+  │                                        (todos/dependency_graph/mermaid_diagram)
+  ▼
+Execution Layer  ── execution_stage() ──→ ExecutionResult
+  │                  (PM: hitl_manager)   (todos/phase_timings/overall_status)
+  │                  (Phase 병렬 실행)
+  ▼
+Response Layer   ── response_stage()  ──→ ResponsePayload
+                                           (format/text/attachments/next_actions)
+```
 
-| 항목 | Full (v3.2) | POC |
+### 1.2 네이밍 규칙
+
+- `session_id` = LangGraph Checkpointer `thread_id` — 현재 단일 쿼리 단위. Sprint 13 이후 `conversation_id`/`turn_id`로 분리 예정.
+- `user_id` = WebSocket 멀티플렉싱 키. 기본값 `"demo"` (`Settings.DEFAULT_USER_ID`).
+
+### 1.3 POC vs Full 차이점
+
+| 항목 | Full (v3.2) | POC (v2) |
 |------|-------------|-----|
-| Agent/Tool | AdallpinTool 9종 (추상) | 7 Agent + 34 Tool (구체) |
+| Agent/Tool | 추상 AdallpinTool 9종 | **7 Team/Agent** + Tool 카탈로그 (`tools/catalog/`) |
 | Fallback | 있음 | **없음** |
-| Fail 재시도 | in_progress 내부 retry | **없음 — 즉시 failed (final)** |
+| Fail 재시도 | in_progress 내부 retry | **없음 — 즉시 failed (final), halt** |
 | 실시간 모니터링 | anomaly_detector 24h | **없음** |
-| 채팅 | 세션 1개 | **멀티 채팅 세션 (AE당 N개)** |
-| 메모리 | trace only | **단기 메모리 + 장기 기억 압축** |
-| 중간 미리보기 | 없음 | **각 단계 완료 시 FE에 결과 일부 전송** |
-| WebSocket | 세션당 2개 | **AE당 2개 고정 (멀티플렉싱)** |
-| ExecutionStrategy | 5종 | **SINGLE, SEQUENTIAL, PARALLEL** |
+| 대화 | 세션 1개 | **멀티 쿼리 (user_id 기반 멀티플렉싱)**. 채팅방 CRUD는 ⚠️ Sprint 15 예정 |
+| 메모리 | trace only | ⚠️ **단기/장기 메모리 모델은 계획, Sprint 15 예정** |
+| 중간 미리보기 | 없음 | **Phase 단위 progress 이벤트** (step_preview 상세는 ⚠️ Sprint 15 예정) |
+| WebSocket | 세션당 2개 | **AE당 2개 (`/ws/agent` + `/ws/hitl`) 고정 (멀티플렉싱)** |
+| ExecutionStrategy | 5종 | **SINGLE/SEQUENTIAL/PARALLEL/FAN_OUT/CYCLIC/SWARM** (SWARM은 실행 아님, SEQUENTIAL 폴백) |
 
 ---
 
-## 2. Core Enums — POC
+## 2. Core Enums
 
-### 2.1 PocAgent
+v2 코드의 모든 enum은 `backend/app/dream_agent/models/enums.py` 또는 `schemas/structured_query.py` 등에 정의되어 있다. 아래 목록은 코드와 1:1 매핑된다.
 
-```python
-from enum import Enum
+### 2.1 Team 카탈로그
 
-class PocAgent(str, Enum):
-    """POC 에이전트 — 7종"""
-    COLLECTION      = "collection_agent"        # ← data_analysis 분리
-    PREPROCESSING   = "preprocessing_agent"     # ← data_analysis 분리
-    ANALYSIS        = "analysis_agent"          # ← data_analysis 분리
-    REPORT          = "report_agent"            # ← enum에 명시 추가
-    PDF             = "pdf_agent"               # ← v0.5 신설
-    IMAGE_CREATION  = "image_creation_agent"
-    VIDEO_CREATION  = "video_creation_agent"
-    SHARED          = "shared"
+> ⚠️ **Python `PocAgent` enum은 존재하지 않는다.**
+> Team/Agent 메타는 YAML 카탈로그가 단일 소스다.
+> 위치: `backend/app/dream_agent/planning/catalog/team_catalog.yaml`.
+
+```
+3팀 구조:
+  analysis_team        — collection_agent / preprocessing_agent / analysis_agent /
+                          report_agent / pdf_agent (순차 파이프라인)
+  creative_team        — image_agent / video_agent / copy_agent / material_agent
+                          (병렬/분기)
+  operations_team      — ⚠️ MVP+ 예정 (budget_agent / targeting_agent / scheduling_agent)
 ```
 
-### 2.2 PocTool
+Agent 인스턴스는 서버 부팅 시 `AgentPool`이 team_catalog.yaml을 읽어 Eager Init한다 (`backend/app/dream_agent/execution/agent_pool.py`).
+
+### 2.2 TaskType (17종)
 
 ```python
-class PocTool(str, Enum):
-    """POC Tool — 34종"""
-    # === collection_agent (4) ===
-    NAVER_COLLECTOR      = "naver_collector"
-    YOUTUBE_COLLECTOR    = "youtube_collector"
-    NAVER_ADS_COLLECTOR  = "naver_ads_collector"
-    META_ADS_COLLECTOR   = "meta_ads_collector"
-
-    # === preprocessing_agent (15) ===
-    # 텍스트 클렌징 8단계
-    TEXT_PREPROCESSOR        = "text_preprocessor"
-    EMOJI_HANDLER            = "emoji_handler"
-    REPEAT_CHAR_NORMALIZER   = "repeat_char_normalizer"    # 신규
-    HTML_URL_STRIPPER        = "html_url_stripper"          # 신규
-    SPONSORED_DETECTOR       = "sponsored_detector"         # 신규
-    LENGTH_FILTER            = "length_filter"              # 신규
-    DUPLICATE_DETECTOR       = "duplicate_detector"         # 신규
-    LANGUAGE_DETECTOR        = "language_detector"          # 신규
-    SPELL_NORMALIZER         = "spell_normalizer"           # 신규 (배치 적용)
-    # 데이터 전처리
-    FORMAT_NORMALIZER        = "format_normalizer"
-    KPI_FORMAT_PARSER        = "kpi_format_parser"
-    KPI_CALCULATOR           = "kpi_calculator"             # 신규
-    TEXT_TOKENIZER           = "text_tokenizer"
-    PII_MASKER               = "pii_masker"                 # 신규
-
-    # === analysis_agent (10) ===
-    KEYWORD_EXTRACTOR        = "keyword_extractor"
-    TREND_DETECTOR           = "trend_detector"
-    SENTIMENT_ANALYZER       = "sentiment_analyzer"
-    INSIGHT_EXTRACTOR        = "insight_extractor"
-    ML_ANALYSIS_REPORTER     = "ml_analysis_reporter"
-    # POC 시나리오용 (잠정 명칭 — 카탈로그 확정 시 변경 가능)
-    KPI_ANOMALY_DETECTOR     = "kpi_anomaly_detector"       # POC-01
-    FREQUENCY_ANALYZER       = "frequency_analyzer"         # POC-02
-    CTR_TREND_ANALYZER       = "ctr_trend_analyzer"         # POC-02
-    AB_TEST_RUNNER           = "ab_test_runner"             # POC-03
-    KEYWORD_FILTER           = "keyword_filter"             # POC-04
-    CAUSE_ESTIMATOR          = "cause_estimator"            # POC-04
-    CREATIVE_QUALITY_SCORER  = "creative_quality_scorer"    # POC-05 (Vision LLM)
-    MOVING_AVERAGE_FORECASTER = "moving_average_forecaster" # POC-06
-    KPI_INSIGHT_GENERATOR    = "kpi_insight_generator"      # POC-01~08 공통
-    SUMMARY_GENERATOR        = "summary_generator"          # POC-01~08 공통
-
-    # === report_agent (4) ===
-    INSIGHT_SYNTHESIZER      = "insight_synthesizer"
-    REPORT_WRITER            = "report_writer"
-    REPORT_SECTION_PLANNER   = "report_section_planner"
-    # summary_generator는 analysis_agent에서 정의, report_agent도 공유 사용
-
-    # === pdf_agent (3) ===
-    CHART_GENERATOR          = "chart_generator"
-    TEMPLATE_SELECTOR        = "template_selector"
-    PDF_CONVERTER            = "pdf_converter"              # ← data_analysis에서 이동
-
-    # === image_creation_agent (3) ===
-    AD_PROMPT_GENERATOR  = "ad_prompt_generator"
-    AD_IMAGE_GENERATOR   = "ad_image_generator"
-    SLOGAN_GENERATOR     = "slogan_generator"
-
-    # === video_creation_agent (1) ===
-    STORYBOARD_PLANNER   = "storyboard_planner"
-
-    # === 공유 Tool (5) ===
-    IMAGE_RESIZER             = "image_resizer"
-    THUMBNAIL_CREATOR         = "thumbnail_creator"
-    FORMAT_CONVERTER          = "format_converter"
-    BRAND_GUIDELINE_ANALYZER  = "brand_guideline_analyzer"
-    BRAND_SAFETY_CHECKER      = "brand_safety_checker"
+# backend/app/dream_agent/schemas/structured_query.py
+class TaskType(str, Enum):
+    # 데이터
+    DATA_COLLECTION       = "data_collection"
+    DATA_PREPROCESSING    = "data_preprocessing"
+    # 분석
+    SENTIMENT_ANALYSIS    = "sentiment_analysis"
+    KEYWORD_EXTRACTION    = "keyword_extraction"
+    TREND_ANALYSIS        = "trend_analysis"
+    COMPETITOR_COMPARISON = "competitor_comparison"
+    CAUSAL_ANALYSIS       = "causal_analysis"
+    # 산출물
+    INSIGHT_GENERATION    = "insight_generation"
+    REPORT_GENERATION     = "report_generation"
+    SUMMARY_GENERATION    = "summary_generation"
+    # 크리에이티브
+    IMAGE_GENERATION      = "image_generation"
+    IMAGE_EDITING         = "image_editing"
+    VIDEO_STORYBOARD      = "video_storyboard"
+    COPY_GENERATION       = "copy_generation"
+    MATERIAL_VARIATION    = "material_variation"
+    # 운영
+    BUDGET_OPTIMIZATION   = "budget_optimization"
+    # 조회형
+    FACTUAL_LOOKUP        = "factual_lookup"
 ```
 
-### 2.3 Tool 그룹 매핑
+> Planning 3-stage 프롬프트(`planning_stage1_team.yaml` 등)가 이 enum 값을 기준으로 Team/Agent/Tool 매핑을 수행한다.
+
+### 2.3 GoalType / OutputFormat / Depth
 
 ```python
-TOOL_GROUP: Dict[str, str] = {
-    # collection_agent
-    "naver_collector": "수집", "youtube_collector": "수집",
-    "naver_ads_collector": "성과수집", "meta_ads_collector": "성과수집",
-    # preprocessing_agent — 텍스트 클렌징
-    "text_preprocessor": "전처리", "emoji_handler": "전처리",
-    "repeat_char_normalizer": "전처리", "html_url_stripper": "전처리",
-    "sponsored_detector": "전처리", "length_filter": "전처리",
-    "duplicate_detector": "전처리", "language_detector": "전처리",
-    "spell_normalizer": "전처리",
-    # preprocessing_agent — 데이터 전처리
-    "format_normalizer": "전처리", "kpi_format_parser": "전처리",
-    "kpi_calculator": "전처리", "text_tokenizer": "전처리",
-    "pii_masker": "전처리",
-    # analysis_agent
-    "keyword_extractor": "ML", "trend_detector": "ML",
-    "sentiment_analyzer": "ML",
-    "insight_extractor": "LLM", "ml_analysis_reporter": "LLM",
-    "kpi_anomaly_detector": "분석", "frequency_analyzer": "분석",
-    "ctr_trend_analyzer": "분석", "ab_test_runner": "분석",
-    "keyword_filter": "분석", "cause_estimator": "분석",
-    "creative_quality_scorer": "분석", "moving_average_forecaster": "분석",
-    "kpi_insight_generator": "분석", "summary_generator": "분석",
-    # report_agent
-    "insight_synthesizer": "보고서", "report_writer": "보고서",
-    "report_section_planner": "보고서",
-    # pdf_agent
-    "chart_generator": "PDF", "template_selector": "PDF",
-    "pdf_converter": "PDF",
-    # image_creation_agent
-    "ad_prompt_generator": "이미지", "ad_image_generator": "이미지",
-    "slogan_generator": "슬로건",
-    # video_creation_agent
-    "storyboard_planner": "영상",
-    # 공유
-    "image_resizer": "공유", "thumbnail_creator": "공유",
-    "format_converter": "공유", "brand_guideline_analyzer": "공유",
-    "brand_safety_checker": "공유",
-}
+class GoalType(str, Enum):
+    ANSWER   = "answer"
+    METRIC   = "metric"
+    INSIGHT  = "insight"
+    REPORT   = "report"
+    CREATIVE = "creative"
+    MIXED    = "mixed"
 
-AGENT_TOOLS: Dict[str, List[str]] = {
-    "collection_agent": [
-        "naver_collector", "youtube_collector",
-        "naver_ads_collector", "meta_ads_collector",
-        # 2차 추가: tiktok_collector, oliveyoung_collector, brief_parser
-    ],
-    "preprocessing_agent": [
-        # 텍스트 클렌징 8단계
-        "text_preprocessor", "emoji_handler",
-        "repeat_char_normalizer", "html_url_stripper",
-        "sponsored_detector", "length_filter",
-        "duplicate_detector", "language_detector",
-        "spell_normalizer",
-        # 데이터 전처리
-        "format_normalizer", "kpi_format_parser", "kpi_calculator",
-        "text_tokenizer", "pii_masker",
-    ],
-    "analysis_agent": [
-        "keyword_extractor", "trend_detector",
-        "sentiment_analyzer",
-        "insight_extractor", "ml_analysis_reporter",
-        # POC 시나리오용 신규 Tool (잠정 명칭)
-        "kpi_anomaly_detector",
-        "frequency_analyzer", "ctr_trend_analyzer",
-        "ab_test_runner",
-        "keyword_filter", "cause_estimator",
-        "creative_quality_scorer",        # Vision LLM
-        "moving_average_forecaster",
-        "kpi_insight_generator",
-        "summary_generator",
-    ],
-    "report_agent": [
-        "insight_synthesizer",
-        "report_writer",
-        "report_section_planner",
-        "summary_generator",
-    ],
-    "pdf_agent": [
-        "chart_generator",
-        "template_selector",
-        "pdf_converter",
-    ],
-    "image_creation_agent": [
-        "ad_prompt_generator", "ad_image_generator", "slogan_generator",
-    ],
-    "video_creation_agent": [
-        "storyboard_planner",
-    ],
-    "shared": [
-        "image_resizer", "thumbnail_creator", "format_converter",
-        "brand_guideline_analyzer", "brand_safety_checker",
-    ],
-}
+class OutputFormat(str, Enum):
+    TEXT  = "text"
+    PDF   = "pdf"
+    IMAGE = "image"
+    CHART = "chart"
+    VIDEO = "video"
+    MIXED = "mixed"
+
+class Depth(str, Enum):
+    BRIEF    = "brief"
+    STANDARD = "standard"
+    DETAILED = "detailed"
 ```
 
-### 2.4 Tool 유형
+### 2.4 Source
 
 ```python
-class ToolType(str, Enum):
-    """Tool 실행 유형"""
-    TOOL      = "tool"        # 단순 함수 호출
-    SUBGRAPH  = "subgraph"    # LangGraph 서브그래프 (내부 상태 보유)
-
-TOOL_TYPE_MAP: Dict[str, str] = {
-    # collection_agent — 외부 API 연동이므로 subgraph
-    "naver_collector": "subgraph", "youtube_collector": "subgraph",
-    "naver_ads_collector": "subgraph", "meta_ads_collector": "subgraph",
-    # 공유 — 브랜드 분석은 subgraph
-    "brand_guideline_analyzer": "subgraph", "brand_safety_checker": "subgraph",
-    # 나머지 전부 "tool" (preprocessing, analysis, report, pdf, image, video)
-}
+class Source(str, Enum):
+    NAVER       = "naver"
+    YOUTUBE     = "youtube"
+    COUPANG     = "coupang"
+    OLIVEYOUNG  = "oliveyoung"
+    TIKTOK      = "tiktok"
+    AMAZON      = "amazon"
+    GOOGLE      = "google"
+    MULTI       = "multi"
+    UNKNOWN     = "unknown"
 ```
 
-### 2.5 Layer
+### 2.5 ExecutionStrategy
 
 ```python
-class Layer(str, Enum):
-    """4-Layer 아키텍처"""
-    COGNITIVE  = "cognitive"
-    PLANNING   = "planning"
-    EXECUTION  = "execution"
-    RESPONSE   = "response"
-```
-
-### 2.6 ExecutionStrategy — POC
-
-```python
+# backend/app/dream_agent/models/enums.py
 class ExecutionStrategy(str, Enum):
-    """실행 전략 — Execution Layer가 Todo의 DAG 분석으로 자동 결정.
-    Plan에는 저장하지 않으며, 매 Step마다 ready Todo들의 형태로 판단한다.
-    """
-    SINGLE      = "single"       # Todo 1개만 실행
-    SEQUENTIAL  = "sequential"   # 순차 실행 (직렬 의존성)
-    PARALLEL    = "parallel"     # 서로 다른 Tool을 동시 실행 (의존성 없는 Todo들)
-    FAN_OUT     = "fan_out"      # ★ 신규 — 같은 Tool을 N개 파라미터로 동시 실행
-    CYCLIC      = "cyclic"       # 반복 실행 (조건 충족까지)
-    SWARM       = "swarm"        # ⚠️ 의사결정 실험 도구 — MVP 제거 예정
+    SINGLE      = "single"       # Todo 1개
+    SEQUENTIAL  = "sequential"   # 직렬 의존 체인
+    PARALLEL    = "parallel"     # 서로 다른 Tool 동시 실행
+    FAN_OUT     = "fan_out"      # 같은 Tool을 N개 파라미터로 동시
+    CYCLIC      = "cyclic"       # 반복 (품질 기준 충족까지) — ⚠️ MVP 예정
+    SWARM       = "swarm"        # ⚠️ 의사결정 실험 도구 (런타임 실행 아님, MVP 제거 예정)
 ```
 
-> **SWARM 역할 재정의 (중요):**
-> SWARM은 "실행 전략"이 아니라 **"의사결정 실험 도구"**다.
-> 용도: POC~MVP 사이 백그라운드에서 여러 전문가 에이전트가 경쟁하여
-> 학습 데이터를 축적하고, 이를 LLM 파인튜닝에 활용한다.
-> **MVP 제거 예정** (서비스 런타임 리소스 과다).
-> Execution Layer는 SWARM을 만나면 **SEQUENTIAL로 폴백 + 경고 로그**를 남긴다.
+> **전략은 Plan에 저장되지 않는다.** Execution Layer가 매 Phase마다 `build_phases()`로 DAG를 분석하고, `asyncio.gather()`로 병렬 실행한다. SWARM은 Execution이 만나면 **SEQUENTIAL 폴백 + 경고 trace** 기록.
 
-**Execution Layer 전략 자동 결정 규칙:**
+### 2.6 TodoStatus — 2곳에 분리 정의
 
+v2 코드는 **TodoStatus를 2곳에 서로 다른 범위로 정의**한다. 용도별로 구분해 사용한다.
+
+**(a) TodoItem 상태 전환용 (8종)** — 가장 넓은 상태 기계
 ```python
-def determine_strategy(ready_todos: List[TodoItem]) -> ExecutionStrategy:
-    """매 Step마다 ready Todo들을 분석하여 실행 전략을 자동 결정.
-
-    Plan에는 strategy를 저장하지 않는다 — DAG 형태에 따라 Step마다 달라질 수 있음.
-    """
-    # 1. Todo 1개 → SINGLE
-    if len(ready_todos) == 1:
-        return ExecutionStrategy.SINGLE
-
-    # 2. 같은 Tool + 의존성 없음 → FAN_OUT
-    #    (예: naver_collector를 3개 키워드로 동시 실행)
-    tools = {t.tool for t in ready_todos}
-    no_deps = all(not t.depends_on for t in ready_todos)
-    if len(tools) == 1 and no_deps:
-        return ExecutionStrategy.FAN_OUT
-
-    # 3. 서로 다른 Tool + 의존성 없음 → PARALLEL
-    if no_deps:
-        return ExecutionStrategy.PARALLEL
-
-    # 4. 나머지 → SEQUENTIAL
-    return ExecutionStrategy.SEQUENTIAL
-```
-
-**전략별 실행 흐름:**
-
-```
-SINGLE:
-  ready = [todo_001]                              → todo_001 단독 실행
-
-FAN_OUT (같은 Tool, 다른 파라미터):
-  ready = [todo_001(naver, "쿨링매트"),
-           todo_002(naver, "펫케어"),
-           todo_003(naver, "여름신상")]           → 3개 동시 실행
-
-PARALLEL (다른 Tool, 의존성 없음):
-  ready = [todo_001(naver), todo_002(youtube)]   → 2개 동시 실행
-
-SEQUENTIAL:
-  Step 1: todo_001(naver) + todo_002(youtube)    ← PARALLEL (depends_on: [])
-  Step 2: todo_003(전처리)                        ← depends_on: [001, 002] 충족
-  Step 3: todo_004(키워드)                        ← depends_on: [003]
-
-SWARM (POC 런타임 비활성):
-  Execution Layer가 SEQUENTIAL로 폴백 + "SWARM_FALLBACK" 경고 trace 기록
-```
-
-### 2.7 TodoStatus
-
-```python
+# backend/app/dream_agent/models/enums.py
 class TodoStatus(str, Enum):
-    """POC: 재시도 없음 — failed는 즉시 final"""
-    PENDING         = "pending"
-    IN_PROGRESS     = "in_progress"
-    COMPLETED       = "completed"
-    FAILED          = "failed"           # final — 재시도 없음
-    BLOCKED         = "blocked"
-    SKIPPED         = "skipped"
-    NEEDS_APPROVAL  = "needs_approval"
-    CANCELLED       = "cancelled"
+    PENDING        = "pending"
+    IN_PROGRESS    = "in_progress"
+    COMPLETED      = "completed"
+    FAILED         = "failed"
+    BLOCKED        = "blocked"
+    SKIPPED        = "skipped"
+    NEEDS_APPROVAL = "needs_approval"
+    CANCELLED      = "cancelled"
 ```
+`models/todo.py`의 `TodoItem.status`와 `VALID_TRANSITIONS`(§6.3)가 이 8종을 사용한다.
 
-### 2.8 PlanStatus
+**(b) TodoResult 반환용 (5종)** — Execution이 실제로 emit하는 최종 상태
+```python
+# backend/app/dream_agent/schemas/execution_result.py
+class TodoStatus(str, Enum):
+    PENDING     = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED   = "completed"
+    FAILED      = "failed"        # final — 재시도 없음, halt
+    SKIPPED     = "skipped"
+```
+`TodoResult.status`와 `ExecutionResult.overall_status`가 이 5종을 사용한다. `BLOCKED`/`NEEDS_APPROVAL`/`CANCELLED`는 TodoItem 내부 전환용이며 Execution 반환에는 나타나지 않는다.
+
+### 2.7 PlanStatus
 
 ```python
+# backend/app/dream_agent/models/enums.py
 class PlanStatus(str, Enum):
     DRAFT            = "draft"
     PENDING_APPROVAL = "pending_approval"
     APPROVED         = "approved"
     EXECUTING        = "executing"
-    PAUSED           = "paused"      # 사용자 pause 시
+    PAUSED           = "paused"
     COMPLETED        = "completed"
     FAILED           = "failed"
     CANCELLED        = "cancelled"
 ```
 
-### 2.9 SessionStatus
+### 2.7a SessionStatus
 
 ```python
+# backend/app/dream_agent/models/enums.py
 class SessionStatus(str, Enum):
-    CREATED      = "created"
-    RUNNING      = "running"
-    PAUSED       = "paused"          # 사용자가 pause 버튼으로 중단
-    COMPLETED    = "completed"
-    FAILED       = "failed"
-    CANCELLED    = "cancelled"
+    CREATED       = "created"
+    RUNNING       = "running"
+    PAUSED        = "paused"
+    HITL_WAITING  = "hitl_waiting"
+    COMPLETED     = "completed"
+    FAILED        = "failed"
+    CANCELLED     = "cancelled"
+    EXPIRED       = "expired"
 ```
 
-### 2.10 HITLRequestType
+> Sprint 15 Memory/Session 도입 시 ChatSession 상태로 사용 예정.
+
+### 2.7b IntentDomain / IntentCategory — v1 잔재 enum (런타임 미사용)
 
 ```python
+# backend/app/dream_agent/models/enums.py
+class IntentDomain(str, Enum):     # 4종: analysis / content / operation / inquiry
+class IntentCategory(str, Enum):   # 12종: sentiment/keyword/trend/competitor/
+                                    # report/video/ad/sales/inventory/dashboard/general/faq
+```
+
+> v2 Cognitive는 `StructuredQuery.goal.type`(GoalType)과 `tasks[].id`(TaskType)를 사용하며, 위 두 enum은 **v1 잔재로 enums.py에 남아있으나 v2 pipeline에서는 사용되지 않는다**. 삭제는 별도 리팩터 이슈.
+
+### 2.7c ToolCategory / ToolParameterType
+
+```python
+# backend/app/dream_agent/models/enums.py
+class ToolCategory(str, Enum):
+    DATA = "data"
+    ANALYSIS = "analysis"
+    CONTENT = "content"
+    OPS = "ops"
+
+class ToolParameterType(str, Enum):
+    STRING  = "string"
+    INTEGER = "integer"
+    FLOAT   = "float"
+    BOOLEAN = "boolean"
+    ARRAY   = "array"
+    OBJECT  = "object"
+```
+
+`ToolSpec.parameters`의 타입 지정과 `ToolRegistry.get_by_category()`에 사용된다.
+
+### 2.8 HITL 관련
+
+**HITLRequestType** — `HITLManager.create_request()`가 사용하는 요청 타입 enum.
+
+```python
+# backend/app/dream_agent/models/enums.py
 class HITLRequestType(str, Enum):
-    """HITL 요청 유형 — 시스템 요청 4종 + 사용자 중단 1종"""
-    # 시스템 → 사용자 (Tool이 사용자 개입 요청)
     PLAN_REVIEW    = "plan_review"
     APPROVAL       = "approval"
     CLARIFICATION  = "clarification"
     INPUT          = "input"
-    # 사용자 → 시스템 (AE가 직접 중단)
-    USER_PAUSE     = "user_pause"    # pause 버튼 → 작업 중단, 중간 결과 확인
 ```
 
-> **HITL 트리거 2가지:**
-> - **시스템 트리거** (plan_review, approval, clarification, input): Tool이 사용자 확인 필요하다고 판단
-> - **사용자 트리거** (user_pause): AE가 언제든 pause 버튼으로 작업 중단 가능
+> **enum vs interrupt payload type 구분 (중요)**:
+> - 위 enum은 `HITLRequest.request_type` 필드에 저장되는 **요청 분류**다.
+> - LangGraph `interrupt()` payload의 `type` 필드는 별도로 **문자열**이며, 현재 코드가 실제로 emit하는 건 **`"plan_review"`와 `"execution_pause"` 2종**이다 (§11.3 참조).
+> - `"execution_pause"`는 HITLRequestType enum에 포함되지 않는다 — interrupt payload 전용 문자열. Phase 사이 Execution 일시정지를 표현하기 위해 `get_progress_snapshot()`과 함께 사용된다.
+> - `APPROVAL`/`CLARIFICATION`/`INPUT` enum은 정의되어 있으나, **interrupt payload로는 아직 사용되지 않는다** (⚠️ Sprint 14에서 interrupt payload 확장 예정).
 
-> **에이전트별 HITL 범위:**
-> | 에이전트 | 시스템 트리거 (tool → 사용자) | 사용자 트리거 (user_pause) | POC 포함 |
-> |---------|---------------------------|------------------------|---------|
-> | 실행 에이전트 | O | O | O |
-> | 모니터링 에이전트 | O | O | X |
-
-### 2.11 HITLPriority
+**HITLPriority** — 현재 코드에는 별도 enum 없이 문자열로 사용. 아래는 계획상 값.
 
 ```python
 class HITLPriority(str, Enum):
-    """HITL 우선순위 — 멀티세션 큐잉 정렬 기준"""
     URGENT = "urgent"
     HIGH   = "high"
     MEDIUM = "medium"
     LOW    = "low"
-
-PRIORITY_ORDER: Dict[str, int] = {
-    "urgent": 0, "high": 1, "medium": 2, "low": 3,
-}
 ```
 
 ---
 
 ## 3. Agent & Tool 정의
 
-### 3.1 Tool 명세
+### 3.1 ToolSpec
 
 ```python
-from pydantic import BaseModel, Field, ConfigDict, computed_field, field_validator
-from typing import Optional, List, Dict, Any, Literal
-from datetime import datetime, timedelta
-
+# backend/app/dream_agent/tools/base_tool.py (또는 registry.py)
 class ToolSpec(BaseModel):
-    """POC Tool 명세"""
-    name: str                    # PocTool Enum 값
-    agent: str                   # PocAgent Enum 값
-    tool_type: str               # "tool" | "subgraph"
-    group: str                   # "수집" | "전처리" | "ML" | "LLM" | "보고서" | "이미지" | "슬로건" | "영상" | "공유"
+    name: str                 # catalog YAML 파일명과 일치
+    agent: str                # Team 카탈로그의 agent 이름
+    tool_type: str            # "tool" | "subgraph"
+    group: str                # "수집"/"전처리"/"ML"/"LLM"/"보고서"/"이미지" 등
     description: str
-    parameters: List[Dict[str, Any]] = Field(default_factory=list)
+    parameters: list[dict] = Field(default_factory=list)
     timeout_sec: int = 300
+    status: str = "implemented"  # "implemented" | "stub"
+    produces: dict = Field(default_factory=dict)  # 다음 Tool이 받을 키
 ```
 
-### 3.2 Tool → 결과 모델 매핑
+### 3.2 현재 구현된 Tool (Sprint 0~9) — 카탈로그 8종 + 스키마 1건
+
+실제 `backend/app/dream_agent/tools/catalog/` 하위 YAML 파일. 각 Tool의 Python 구현은 `catalog/` 경로와 동일한 상대 경로의 `tools/` 디렉터리에 위치한다.
+
+| Tool | Agent | Status | 카탈로그 YAML |
+|------|-------|--------|-------|
+| `naver_collector` | collection_agent | ✅ implemented | `tools/catalog/collection/naver_collector.yaml` |
+| `format_normalizer` | preprocessing_agent | ✅ implemented | `tools/catalog/preprocessing/data_normalization/format_normalizer.yaml` |
+| `text_preprocessor` | preprocessing_agent | ✅ implemented | `tools/catalog/preprocessing/text_cleaning/text_preprocessor.yaml` |
+| `sentiment_analyzer` | analysis_agent | ✅ implemented | `tools/catalog/analysis/ml/sentiment_analyzer.yaml` |
+| `keyword_extractor` | analysis_agent | ✅ implemented | `tools/catalog/analysis/ml/keyword_extractor.yaml` |
+| `insight_extractor` | analysis_agent | ✅ implemented | `tools/catalog/analysis/llm/insight_extractor.yaml` |
+| `report_writer` | report_agent | ✅ implemented | `tools/catalog/report/report_writer.yaml` |
+| `summary_generator` | (shared) | ✅ implemented | `tools/catalog/shared/summary_generator.yaml` |
+
+> 추가로 `tools/catalog/_schema.yaml` (카탈로그 메타 스키마) 1건이 있다.
+> `summary_generator`는 분석 요약/보고서 요약 양쪽에서 사용되므로 `shared/` 아래에 배치되었다.
+
+> ⚠️ **미구현(stub) Tool**: `youtube_collector`, `coupang_collector`, `oliveyoung_collector`, `naver_ads_collector`, `meta_ads_collector`, `pdf_renderer`, `chart_generator`, `template_selector`, `image_generator`, `storyboard_creator`, `video_image_generator`, `slogan_writer`, `copy_generator`, `material_modifier`, `image_resizer`, `thumbnail_creator`, `format_converter`, `brand_guideline_analyzer`, `brand_safety_checker`, `trend_analyzer`, `competitor_comparator`, `kpi_anomaly_detector`, `ml_analysis_reporter`, `insight_synthesizer`, `report_section_planner` 등.
+> 이들은 Execution이 `mock_tools.mock_result(tool_name, params)`를 호출하여 더미 결과를 반환한다(Plan 체인 구조 검증 목적). **Sprint 10~ POC 시연에서 필요한 순서로 실구현 확장 예정.**
+
+### 3.3 ToolRegistry 인터페이스
 
 ```python
-# models/tool_registry.py
-from typing import Literal
+# backend/app/dream_agent/tools/registry.py
+registry = get_registry()   # 싱글톤
 
-PocToolLiteral = Literal[
-    "naver_collector", "youtube_collector", "naver_ads_collector", "meta_ads_collector",
-    "text_preprocessor", "emoji_handler", "format_normalizer", "kpi_format_parser",
-    "text_tokenizer", "keyword_extractor", "trend_detector",
-    "insight_extractor", "ml_analysis_reporter", "pdf_converter",
-    "ad_prompt_generator", "ad_image_generator", "slogan_generator",
-    "storyboard_planner",
-    "image_resizer", "thumbnail_creator", "format_converter",
-    "brand_guideline_analyzer", "brand_safety_checker",
-]
+registry.load()                              # catalog/ 재귀 스캔
+registry.get(name) -> ToolSpec | None        # 이름으로 조회
+registry.get_all() -> list[ToolSpec]         # 전체 Tool
+registry.get_by_category(cat) -> list[ToolSpec]   # ToolCategory enum 기반
+registry.get_names() -> list[str]            # 전체 Tool 이름만
+registry.exists(name) -> bool                # 존재 여부
+registry.get_for_domain(domain) -> list[ToolSpec]  # 도메인 필터
+registry.import_tool(name) -> type           # 동적 import (ToolSpec.name → Python 클래스)
 ```
 
-### 3.3 Tool I/O Pydantic 도메인 타입 — `models/domain.py`
+### 3.4 Tool I/O Pydantic 도메인 타입 (`models/domain.py`)
 
-> v1.3 신규 — 4/14 패치에서 8개 POC Tool 실구현과 함께 도입된
-> Tool 간 데이터 계약. 각 Tool은 이 타입들을 입출력으로 받고 넘긴다.
+8개 실구현 Tool의 I/O 계약. 각 Tool은 아래 타입을 입출력으로 받고 넘긴다. 아래 스키마는 `backend/app/dream_agent/models/domain.py`와 **1:1** 매핑된다.
 
 ```python
-from typing import Literal, List, Optional
+# backend/app/dream_agent/models/domain.py
+
+from datetime import date
+from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
-
-# ─── Literal 타입 ───
 
 Sentiment  = Literal["positive", "neutral", "negative"]
 Importance = Literal["high", "medium", "low"]
 
-# ─── 리뷰/텍스트 체인 ───
-
 class Review(BaseModel):
     """원시 리뷰 — naver_collector 출력"""
-    id: str
-    source: str                  # "naver" | "youtube" | ...
-    brand: str
+    review_id: str
     text: str
-    rating: Optional[float] = None
-    author: Optional[str] = None
-    posted_at: Optional[str] = None
-    url: Optional[str] = None
-    metadata: dict = Field(default_factory=dict)
+    rating: int = Field(ge=1, le=5)
+    date: date
+    product_name: str
+    brand: str
+    source: str
+    category: str
+    sentiment_label: Optional[str] = None
+    sentiment_score: Optional[float] = None
+    keywords: list[str] = Field(default_factory=list)
+    likes: int = 0
+    video_title: Optional[str] = None
+    view_count: Optional[int] = None
+    channel_name: Optional[str] = None
 
 class NormalizedReview(BaseModel):
-    """통일 스키마 리뷰 — format_normalizer 출력"""
-    id: str
-    source: str
-    brand: str
-    text: str                    # 공통 text 필드로 통일
-    rating: Optional[float] = None
-    posted_at: Optional[str] = None
-    language: Optional[str] = None
-    is_sponsored: bool = False
+    """통일 스키마 리뷰 — format_normalizer 출력.
+    채널별로 상이한 컬럼/값 포맷을 공통 키로 매핑한 결과."""
+    review_id: Optional[str] = None
+    text: str
+    channel: str                       # naver/kakao/meta/google/youtube/coupang/oliveyoung
+    rating: Optional[int] = None
+    sentiment: Optional[Sentiment] = None
+    date: Optional[date] = None
+    keywords: list[str] = Field(default_factory=list)
 
 class CleanedText(BaseModel):
     """클렌징된 텍스트 — text_preprocessor 출력"""
-    id: str
-    source: str
+    text_id: str
     original_text: str
     cleaned_text: str
     is_sponsored: bool = False
+    is_valid: bool = True
     language: str = "ko"
-    is_valid: bool = True        # 길이/언어 필터 통과 여부
-    cleaned_at: str
-
-# ─── 분석 결과 ───
+    source: Optional[str] = None
+    channel: Optional[str] = None
+    sentiment: Optional[Sentiment] = None
 
 class SentimentItem(BaseModel):
-    """개별 감성 분석 결과 — sentiment_analyzer 출력 1건"""
-    id: str
+    """개별 감성 분석 결과"""
+    text_id: str
+    text: str
     sentiment: Sentiment
-    score: float = Field(ge=-1.0, le=1.0)
-    confidence: float = Field(ge=0.0, le=1.0)
-    evidence: Optional[str] = None
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 class SentimentDistribution(BaseModel):
-    """감성 분포 퍼센트 — 합계 100 검증"""
+    """감성 분포 퍼센트 (0~100) — 합계 100 검증 (field_validator)"""
     positive: float = Field(ge=0.0, le=100.0)
     neutral:  float = Field(ge=0.0, le=100.0)
     negative: float = Field(ge=0.0, le=100.0)
-    total_count: int = 0
-
-    @field_validator("negative")
-    @classmethod
-    def _sum_100(cls, v, info):
-        s = info.data.get("positive", 0) + info.data.get("neutral", 0) + v
-        if not (99.0 <= s <= 101.0):   # 반올림 오차 허용
-            raise ValueError(f"distribution sum must be ~100, got {s}")
-        return v
+    total_count: int = Field(ge=0)
 
 class KeywordItem(BaseModel):
-    """키워드 + 빈도 + 순위 — keyword_extractor 출력 1건"""
     keyword: str
-    frequency: int = Field(ge=0)
-    rank: int = Field(ge=1)
+    count: int = Field(ge=0)          # 코드는 count (frequency 아님)
+    rank: Optional[int] = None
 
 class Insight(BaseModel):
-    """LLM 인사이트 — insight_extractor 출력 1건"""
     title: str
     description: str
     importance: Importance
-    evidence: List[str] = Field(default_factory=list)
-
-# ─── 광고 성과/소재 ───
+    evidence: Optional[str] = None    # 코드는 단일 Optional[str]
 
 class ChannelPerformance(BaseModel):
-    """매체별 광고 성과 — 성과 집계 출력"""
-    channel: str                 # "naver" | "meta" | "kakao" | "google"
-    impressions: int = 0
-    clicks: int = 0
-    conversions: int = 0
-    spend: float = 0.0
-    ctr: Optional[float] = None  # 분모 0이면 None
-    cvr: Optional[float] = None
-    roas: Optional[float] = None
+    """매체별 성과 (POC-01/06)"""
+    channel: str
+    impressions: int = Field(ge=0)
+    clicks: int = Field(ge=0)
+    ctr: float = Field(ge=0.0)
+    conversions: int = Field(ge=0)
+    cvr: float = Field(ge=0.0)
+    cost_krw: int = Field(ge=0)
+    roas: float = Field(ge=0.0)
+    cpa: int = Field(ge=0)
+    revenue_krw: int = Field(ge=0)
 
 class Creative(BaseModel):
-    """광고 소재 상세 — mock_data_creatives.csv 매핑"""
+    """광고 소재 (POC-02/05)"""
     creative_id: str
     campaign_id: str
+    name: str
     channel: str
-    headline: Optional[str] = None
-    copy_text: Optional[str] = None
-    status: str = "active"
-    ctr: Optional[float] = None
-    cvr: Optional[float] = None
-    cpc: Optional[float] = None
-    roas: Optional[float] = None
-    frequency: Optional[float] = None   # 소재 피로도
-    ai_score: Optional[float] = None    # POC-05 품질 점수
-    ab_test_group: Optional[str] = None
+    size: str
+    ctr: float
+    cvr: float
+    cpc: int
+    roas: float
+    cpa: int
+    frequency: float
+    running_days: int
+    status: str
+    fatigue: str
+    headline: str
+    body: str
+    image_url: str
+    ai_scores: dict[str, int] = Field(default_factory=dict)
+    creative_type: str
+    landing_url: str
+    start_date: date
+    fatigue_score: float
+    is_fatigue: bool
 ```
 
-### 3.4 Tool → 도메인 타입 매핑
+> 필드 일부가 Optional로 되어 있는 경우: `NormalizedReview.review_id`, `CleanedText.source/channel/sentiment`, `SentimentItem.confidence`, `KeywordItem.rank`, `Insight.evidence`는 모두 Optional이다 (Tool이 입력에 따라 채우지 못할 수 있음).
+
+### 3.5 Tool → 도메인 타입 매핑
 
 | Tool | 입력 타입 | 출력 타입 |
 |------|---------|---------|
@@ -592,761 +497,753 @@ class Creative(BaseModel):
 | `sentiment_analyzer` | `list[CleanedText]` | `{items: list[SentimentItem], distribution: SentimentDistribution}` |
 | `keyword_extractor` | `list[CleanedText]` | `list[KeywordItem]` |
 | `insight_extractor` | `dict` (분석 결과) | `list[Insight]` |
-| `report_writer` | `dict` (insights + perf) | `str` (보고서 텍스트) |
 | `summary_generator` | `dict` | `str` (1문장 요약) |
+| `report_writer` | `dict` (insights + perf) | `str` (보고서 텍스트) |
 
 ---
 
 ## 4. Chat Session & Memory Models
 
-### 4.1 ChatSession
+> ⚠️ **Sprint 15 예정 — 현재 코드에는 미구현**.
+> 현재 POC는 **단일 쿼리(turn) 단위로만 LangGraph Checkpointer `thread_id`**를 사용하고, 채팅방/대화 이력/장기 기억 저장은 **Sprint 15에서 도입 예정**이다. 본 섹션은 **계획된 스키마**를 정의한다.
+
+### 4.1 ChatSession (Sprint 15)
 
 ```python
-import uuid
-from datetime import datetime, timedelta
-
 class ChatSession(BaseModel):
-    """채팅 세션 — AE당 N개 생성 가능
-
-    ERD: chat_sessions 테이블 매핑.
-    각 채팅방은 독립적인 대화 컨텍스트를 가진다.
-    """
+    """채팅방 — user_id당 N개 예정"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_id: str            # ERD: client_id uuid
-    user_id: str              # ERD: user_id uuid — AE 식별
-    title: str = ""           # 채팅방 제목 (자동 생성 또는 사용자 지정)
-    status: SessionStatus = SessionStatus.CREATED
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    last_active_at: datetime = Field(default_factory=datetime.utcnow)
+    user_id: str
+    client_id: Optional[str] = None
+    title: str = ""
+    status: str = "created"     # created | running | paused | completed | cancelled
+    created_at: datetime
+    last_active_at: datetime
 ```
 
-### 4.2 ChatMessage
+### 4.2 ChatMessage (Sprint 15)
 
 ```python
 class ChatMessage(BaseModel):
-    """채팅 메시지 — ERD: chat_messages 테이블 매핑"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    session_id: str      # FK: chat_sessions.id
-    role: str                 # "user" | "assistant" | "system"
+    conversation_id: str        # Sprint 13 Session/Thread 재설계 기준
+    turn_id: str
+    role: str                   # user | assistant | system
     content: str
-    metadata: Dict[str, Any] = Field(default_factory=dict)  # step_preview 참조 등
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    metadata: dict = Field(default_factory=dict)
+    created_at: datetime
 ```
 
-### 4.3 SessionMemory — 단기 메모리
+### 4.3 SessionMemory / LongTermMemory (Sprint 15)
 
 ```python
 class SessionMemory(BaseModel):
-    """세션별 단기 메모리 — 실행 중 컨텍스트 유지
+    """단기 메모리 — 대화 진행 중 컨텍스트"""
+    conversation_id: str
+    messages: list[dict] = Field(default_factory=list)
+    context: dict = Field(default_factory=dict)
+    intermediate_results: dict = Field(default_factory=dict)
+    max_messages: int = 50
 
-    각 채팅 세션의 대화 히스토리, 중간 결과, 사용자 선호를 저장한다.
-    세션이 COMPLETED되면 LongTermMemory로 압축 저장된다.
-    """
-    session_id: str
-    messages: List[Dict[str, Any]] = Field(default_factory=list)  # 대화 히스토리 (최근 N개)
-    context: Dict[str, Any] = Field(default_factory=dict)          # 현재 작업 컨텍스트
-    intermediate_results: Dict[str, Any] = Field(default_factory=dict)  # Tool 중간 결과
-    max_messages: int = 50    # 단기 메모리 최대 메시지 수
+class LongTermMemory(BaseModel):
+    """장기 기억 — 대화 완료 후 LLM 요약으로 압축"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    client_id: Optional[str] = None
+    source_conversation_id: str
+    summary: str
+    key_insights: list[str] = Field(default_factory=list)
+    tools_used: list[str] = Field(default_factory=list)
+    created_at: datetime
+    metadata: dict = Field(default_factory=dict)
 ```
 
-### 4.4 LongTermMemory — 장기 기억
+### 4.4 Settings 필드 (현재 존재, Sprint 13 Foundation)
 
 ```python
-class LongTermMemory(BaseModel):
-    """장기 기억 — 세션 완료 후 압축 저장
+# backend/app/core/config.py
+class Settings(BaseSettings):
+    DEFAULT_USER_ID: str = "demo"
+    MAX_CONCURRENT_TURNS_PER_USER: int = 3
+    MAX_WS_CONNECTIONS_PER_USER: int = 5
+    DEFAULT_HISTORY_LIMIT: int = 3
+    MAX_HISTORY_LIMIT: int = 10
+    TITLE_SOURCE: str = "first_query"
+    TITLE_MAX_LENGTH: int = 15
+    HITL_TIMEOUT_SEC: int = 300
+    EXECUTION_TIMEOUT_SEC: int = 300
+    EXECUTION_MAX_PARALLEL: int = 5
+```
 
-    ERD: long_term_memories 테이블 (신규 추가 필요)
-    LLM으로 대화 내용을 요약하여 핵심 인사이트만 보존한다.
+### 4.5 Cognitive 대화 컨텍스트 주입 (Sprint 13 Foundation)
+
+현재 구현된 헬퍼 — `build_context_summary()`.
+
+```python
+# backend/app/dream_agent/cognitive/history_injector.py
+def build_context_summary(
+    history: list[dict] | None,
+    limit: int | None = None,
+) -> str:
+    """conversation_history → Cognitive 프롬프트용 문자열.
+    포맷: "[T{turn_index}] 사용자: {user_input} → 답변: {response_summary}"
     """
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    user_id: str              # AE 식별
-    client_id: str            # 광고주
-    source_session_id: str    # 원본 채팅 세션 ID
-    summary: str              # LLM이 생성한 대화 요약
-    key_insights: List[str] = Field(default_factory=list)  # 핵심 인사이트 목록
-    tools_used: List[str] = Field(default_factory=list)    # 사용된 Tool 목록
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    metadata: Dict[str, Any] = Field(default_factory=dict)
 ```
 
-### 4.5 메모리 압축 흐름
-
-```
-세션 실행 중:
-  SessionMemory에 대화/중간결과 누적
-
-세션 COMPLETED:
-  1. SessionMemory.messages + intermediate_results를 LLM에 전달
-  2. LLM이 요약(summary) + 핵심 인사이트(key_insights) 생성
-  3. LongTermMemory로 저장
-  4. SessionMemory는 유지 (재방문 시 참조 가능)
-
-다음 세션에서:
-  1. 같은 client_id의 LongTermMemory를 조회
-  2. Cognitive Layer 프롬프트에 장기 기억 주입
-  3. "이전에 이 광고주에 대해 이런 분석을 했었다" 컨텍스트 활용
-
-메모리 압축 실패 시:
-  1. WS stream 채널로 error 이벤트 전송:
-     { type: "error", session_id, data: { code: "MEMORY_COMPRESSION_FAILED", message: "..." } }
-  2. LongTermMemory는 생성되지 않음 — 다음 세션에서 장기 기억 없이 진행
-  3. SessionMemory는 유지되므로 같은 채팅방 재방문 시 단기 메모리 참조 가능
-  4. 워크플로우 자체는 이미 COMPLETED이므로 실패가 결과에 영향 없음
-```
+history는 Sprint 15 MemoryManager가 채울 예정이며, 현재는 빈 리스트로 호출된다.
 
 ---
 
-## 5. Intent Models
+## 5. StructuredQuery (Cognitive 출력)
 
-### 5.1 Intent — POC (v1.3 Cognitive V3 반영)
+Cognitive Layer의 유일한 출력 계약. v2 코드 전체에서 "사용자가 뭘 원하는가"를 기계가 읽을 수 있는 형태로 표현하는 단일 진실 소스.
+
+### 5.1 StructuredQuery
 
 ```python
-class Intent(BaseModel):
-    """POC 의도 분류 — 에이전트 라우팅에 사용"""
-    agent: PocAgent              # 어떤 에이전트가 처리할지
-    category: str = ""           # ★ v1.3 — 15종 도메인 특화 카테고리 중 하나
-    task_description: str        # 작업 설명 (LLM이 생성)
-    confidence: float = Field(ge=0.0, le=1.0)
-    entities: List[Dict[str, Any]] = Field(default_factory=list)  # 10종 엔티티
-    raw_input: str = ""
-    normalized_input: str = ""   # ★ v1.3 — 은어/용어 정규화 후 입력
-    language: str = "ko"
-
-    model_config = {"frozen": True}
+# backend/app/dream_agent/schemas/structured_query.py
+class StructuredQuery(BaseModel):
+    targets: Targets         # "무엇에 대해"
+    goal: Goal               # "왜 / 어떤 결과"
+    tasks: list[Task]        # "어떤 sub-intent"
+    meta: QueryMeta          # "얼마나 믿을 수 있나"
 ```
 
-> **Category 15종 (Cognitive V3, 2026-04-11):**
-> `roas_analysis`, `creative_analysis`, `ab_test`, `keyword_optimization`,
-> `creative_quality`, `kpi_forecast`, `trend_detection`, `sentiment_analysis`,
-> `report_generation`, `image_generation`, `video_storyboard`,
-> `data_collection`, `cost_optimization`, `budget_allocation`, `general_chat`
-
-> **Entity 10종:** `brand`, `product`, `channel`, `period`,
-> `campaign_id`, `creative_id`, `keyword`, `budget`, `target_audience`, `metric`
-
-> **입력 정규화 규칙 (Cognitive V3):**
-> - 은어 7개: `"삼전"→"삼성전자"`, `"쿠팡플"→"쿠팡 플레이"` 등
-> - 용어 12개: `"광고 효율"→"ROAS"`, `"전환율"→"CVR"`, `"클릭률"→"CTR"` 등
-> - `raw_input`은 원문 보존, `normalized_input`에 변환 결과 저장
-
-### 5.2 CognitiveOutput — POC (v1.3)
+### 5.2 Sub-structures
 
 ```python
-class CognitiveOutput(BaseModel):
-    """Cognitive Layer 출력 — V3 검증/재분류 메타 포함"""
-    intent: Intent
-    requires_clarification: bool = False
+class Period(BaseModel):
+    raw: str = ""            # 원문 ("지난 30일")
+    start: Optional[str] = None   # ISO 날짜
+    end: Optional[str] = None
+    window: Optional[str] = None  # "30d" | "7d" | "90d" 등
+
+class Targets(BaseModel):
+    brand: Optional[str] = None
+    product: Optional[str] = None
+    competitors: list[str] = Field(default_factory=list)
+    source: Source = Source.UNKNOWN
+    period: Optional[Period] = None
+    keywords: list[str] = Field(default_factory=list)
+    extra_filters: dict = Field(default_factory=dict)
+
+class Goal(BaseModel):
+    type: GoalType
+    output_format: OutputFormat
+    depth: Depth = Depth.STANDARD
+    audience: Optional[str] = None
+
+class Task(BaseModel):
+    id: TaskType
+    priority: int = 1
+    params_override: dict = Field(default_factory=dict)
+
+class Ambiguity(BaseModel):
+    is_ambiguous: bool = False
+    severity: str = "low"          # "low" | "medium" | "high"
+    reasons: list[str] = Field(default_factory=list)
     clarification_question: Optional[str] = None
-    clarification_rule_id: Optional[str] = None  # ★ v1.3 — 모호성 규칙 ID (7개 중)
-    suggested_tools: List[str] = Field(default_factory=list)
-    long_term_context: Optional[str] = None
 
-    # ★ v1.3 — validator/재분류 메타
-    reclassification_count: int = 0  # 0~2 (최대 2회 재분류)
-    validation_passed: bool = True   # confidence/필수엔티티/일관성 검증 결과
-    validation_failures: List[str] = Field(default_factory=list)  # 실패 사유
+class QueryMeta(BaseModel):
+    confidence: float = Field(ge=0.0, le=1.0, default=0.5)
+    ambiguity: Ambiguity = Field(default_factory=Ambiguity)
+    missing: list[str] = Field(default_factory=list)
+    raw_input: str = ""
+    language: str = "ko"
+    original_domain: Optional[str] = None     # legacy 호환
 ```
 
-> **Cognitive validator 검증 3종 (cognitive/validator.py):**
-> 1. **confidence**: `intent.confidence ≥ 0.5` (미만 → 재분류 최대 2회)
-> 2. **필수 엔티티**: category별 required_any_of (예: `creative_analysis`는 `creative_id`나 `campaign_id` 필수)
-> 3. **일관성**: `agent` ↔ `category` 조합 유효성
+### 5.3 Cognitive 라우팅 규칙
 
-> **모호성 규칙 7개 (cognitive/clarifier.py V3):**
-> 1. 브랜드/제품 정보 누락
-> 2. 기간(period) 누락 (분석/리포트 계열)
-> 3. 채널(channel) 모호 ("모든 매체" vs 특정 매체)
-> 4. 분석 대상 불명확
-> 5. 출력 형식 불명확 (text/pdf/image 중 선택)
-> 6. 수치 조건 누락 (threshold, 기간 범위)
-> 7. 광고주(client) 누락 (멀티 브랜드 AE의 경우)
+```python
+# cognitive_stage() 반환값 기반
+Command(update={"structured_query": sq.model_dump()}, goto="planning")  # 정상
+Command(update={"structured_query": sq.model_dump()}, goto="response")  # tasks=[] (모호/factual)
+Command(update={"error": "..."}, goto="__end__")                         # 파싱 실패
+```
 
-> **라우팅 (§2 Overview 참조):**
-> `requires_clarification=True` → `goto="response"` (**Planning 스킵**)
-> 명확화 질문을 Response가 그대로 사용자에게 반환.
+- `tasks`가 비어 있으면 (`ambiguity.is_ambiguous=True` 또는 `FACTUAL_LOOKUP` 단독) Planning을 건너뛰고 Response가 **명확화 질문 또는 직답**을 생성한다.
+- `meta.confidence < 0.5` 단독 규칙은 없다. 모호성 판정은 Ambiguity.is_ambiguous로 통합된다.
+
+> v1의 `Intent` / `CognitiveOutput` / `Category 15종` / `reclassification_count` / `validation_passed` / `clarification_rule_id` 필드는 **v2에서 제거됨**. 이들 책임은 StructuredQuery의 `meta`/`tasks`로 흡수되었으며, 재분류 루프와 clarifier는 Cognitive 프롬프트(`cognitive.yaml`) 내부의 few-shot + 단일 LLM 호출로 처리된다.
 
 ---
 
 ## 6. Todo Models
 
-### 6.1 TodoItem — POC
+Planning이 생성하는 `PlannedTodo`와 Execution이 상태 전이를 관리하는 `TodoItem`이 분리되어 있다.
+
+### 6.1 PlannedTodo — Planning 출력
 
 ```python
-class TodoItem(BaseModel, frozen=True):
-    """Todo 아이템 — POC: 재시도 없음, failed 즉시 final
+# backend/app/dream_agent/planning/planner.py
+class PlannedTodo(BaseModel):
+    """Planning Stage 3이 생성하는 Todo — DAG 정의"""
+    id: str                         # "todo_001"
+    task_type: str                  # TaskType 값
+    team: str | None = None         # "analysis_team"
+    agent: str | None = None        # "collection_agent"
+    tool: str | None = None         # "naver_collector"
+    tool_params: dict = Field(default_factory=dict)
+    depends_on: list[str] = Field(default_factory=list)
+    priority: int = 1
+    rationale: str = ""             # LLM 설명 (디버깅/학습용)
+```
 
-    제거된 필드:
-      - layer: Literal["execution"]   (V1 잔재, 값이 고정되어 불필요)
-      - retry_count, max_retries       (spec §2.4 재시도 미지원)
+### 6.2 TodoItem — 상태 전이용
 
-    추가된 필드:
-      - agent: 7개 실행 에이전트 중 하나 (Planning이 지정)
-    """
+```python
+# backend/app/dream_agent/models/todo.py
+class TodoItem(BaseModel):
+    """Todo 상태 전이 + HITL 메타 포함. PlannedTodo의 superset."""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     plan_id: Optional[str] = None
-
     task: str
     description: Optional[str] = None
-
-    # ★ 추가 — 이 Todo를 담당하는 에이전트
-    # collection_agent | preprocessing_agent | analysis_agent
-    # report_agent | pdf_agent | image_creation_agent | video_creation_agent
     agent: str = ""
-
-    tool: PocTool                # PocTool Enum — 34종 (§2.2)
-    tool_params: Dict[str, Any] = Field(default_factory=dict)
-
-    status: TodoStatus = TodoStatus.PENDING
-    priority: int = Field(default=5, ge=0, le=10)  # 낮은 숫자 = 높은 우선순위
-
-    depends_on: List[str] = Field(default_factory=list)
-
+    tool: str
+    tool_params: dict = Field(default_factory=dict)
+    status: str = "pending"              # VALID_TRANSITIONS 참조
+    priority: int = 5
+    depends_on: list[str] = Field(default_factory=list)
     timeout_sec: int = 300
-
     requires_approval: bool = False
-
+    result: Optional[dict] = None
+    error_message: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
-
     version: int = 1
-
-    def with_status(self, new_status: str, **kwargs) -> "TodoItem":
-        """상태 변경 — POC: 재시도 없음, failed는 즉시 final"""
-        allowed = VALID_TRANSITIONS.get(self.status, [])
-        if new_status not in allowed:
-            raise ValueError(f"Invalid transition: {self.status} → {new_status}")
-
-        now = datetime.utcnow()
-        auto_fields: Dict[str, Any] = {}
-        if new_status == "in_progress" and self.started_at is None:
-            auto_fields["started_at"] = now
-        if new_status in ("completed", "failed", "skipped", "cancelled"):
-            auto_fields["completed_at"] = now
-
-        return self.model_copy(
-            update={"status": new_status, "version": self.version + 1,
-                    **auto_fields, **kwargs},
-            validate=True,
-        )
-
-    def with_error(self, error_message: str) -> "TodoItem":
-        """실패 처리 — POC: failed 즉시 final (retry_count 증가 없음)"""
-        return self.with_status("failed", description=error_message)
 ```
 
-> **agent 필드 값 (7종):**
-> `collection_agent`, `preprocessing_agent`, `analysis_agent`,
-> `report_agent`, `pdf_agent`, `image_creation_agent`, `video_creation_agent`
-> — 값은 `PocAgent` enum(§2.1)과 일치시켜야 한다.
-
-### 6.2 상태 전환 규칙 — POC
+### 6.3 상태 전환 규칙
 
 ```python
+# backend/app/dream_agent/models/todo.py
 VALID_TRANSITIONS: dict[str, list[str]] = {
     "pending":         ["in_progress", "blocked", "needs_approval", "cancelled", "skipped"],
     "blocked":         ["pending", "cancelled"],
     "needs_approval":  ["pending", "cancelled", "skipped"],
-    "in_progress":     ["completed", "failed"],  # POC: failed 즉시 전환, 재시도 없음
-    "completed":       [],  # final
-    "failed":          [],  # final — POC: 재시도 미지원
-    "skipped":         [],  # final
-    "cancelled":       [],  # final
+    "in_progress":     ["completed", "failed"],
+    "completed":       [],   # final
+    "failed":          [],   # final — POC 재시도 없음
+    "skipped":         [],   # final
+    "cancelled":       [],   # final
 }
 ```
 
+> `layer`/`retry_count`/`max_retries` 필드는 v2에서 **제거됨**. 재시도 미지원 (halt).
+
 ---
 
-## 7. Plan Models
+## 7. Plan Models (Planning 출력)
 
-### 7.1 Plan — POC
+### 7.1 Plan
 
 ```python
+# backend/app/dream_agent/models/plan.py
 class Plan(BaseModel):
-    """실행 계획 — POC: SEQUENTIAL/PARALLEL/FAN_OUT 지원, pause 지원
-
-    제거된 항목:
-      - strategy 필드            (Execution Layer가 DAG로 Step마다 결정)
-      - get_todos_by_layer()     (layer 필드 제거로 무의미)
-    """
     plan_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    session_id: str        # 어떤 채팅방에서 생성된 Plan인지
+    session_id: str
     version: int = 1
     status: PlanStatus = PlanStatus.DRAFT
 
-    todos: List[TodoItem] = Field(default_factory=list)
+    todos: list[TodoItem] = Field(default_factory=list)
+
+    dependency_graph: dict[str, list[str]] = Field(default_factory=dict)
+    # todo_id → [depends_on_ids]
 
     estimated_duration_sec: int = 0
+    estimated_cost_usd: float = 0.0
 
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    mermaid_diagram: Optional[str] = None
 
-    @computed_field
-    @property
-    def dependency_graph(self) -> Dict[str, List[str]]:
-        return {t.id: list(t.depends_on) for t in self.todos}
+    versions: list[PlanVersion] = Field(default_factory=list)
+    changes: list[PlanChange] = Field(default_factory=list)
 
-    def get_ready_todos(self) -> List[TodoItem]:
-        satisfied = {t.id for t in self.todos if t.status in ("completed", "skipped")}
-        return [
-            t for t in self.todos
-            if t.status == "pending"
-            and all(dep in satisfied for dep in t.depends_on)
-        ]
+    intent_summary: str = ""          # StructuredQuery 요약 (대시보드용)
 
-    def get_progress_percentage(self) -> float:
-        if not self.todos:
-            return 0.0
-        final = {"completed", "failed", "skipped", "cancelled"}
-        done = sum(1 for t in self.todos if t.status in final)
-        return (done / len(self.todos)) * 100
-
-    def get_todo_statistics(self) -> Dict[str, int]:
-        """Todo 통계 — ml_todos/biz_todos 키 제거 (layer 필드 제거로 무의미)"""
-        by_status: Dict[str, int] = {}
-        for t in self.todos:
-            by_status[t.status] = by_status.get(t.status, 0) + 1
-        return {
-            "total": len(self.todos),
-            **by_status,
-        }
+    created_at: datetime
+    approved_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
 ```
 
-> **strategy 필드 제거 이유:**
-> 실행 전략은 DAG의 형태에 따라 **Step마다 달라질 수 있다**
-> (예: Step 1은 FAN_OUT, Step 2는 SEQUENTIAL).
-> Plan에 단일 값으로 저장하면 부정확하므로, **Execution Layer가 매 Step마다
-> `ready_todos` 기반으로 `determine_strategy()`를 호출**하여 결정한다.
+### 7.2 Plan 메서드
 
-### 7.2 PlanGenerationTrace — Planning V3 (v1.3 신규)
+| 메서드 | 역할 |
+|--------|------|
+| `get_ready_todos()` | `depends_on`이 모두 완료된 pending Todo |
+| `topological_sort()` | Kahn's Algorithm 위상 정렬 |
+| `get_progress_percentage()` | completed/total × 100 |
+| `validate_dependencies()` | 순환 의존성 검사 |
 
-> Planning Layer V3 (2026-04-11) 3단계 생성 프로세스의 추적 메타.
-> 디버깅 + 재생성 루프 통계에 사용. Plan과 분리 보관 (planning_result 내부).
+> v1의 `strategy` 필드와 `get_todos_by_layer()` / `get_todo_statistics()` 내 `ml_todos`/`biz_todos` 키는 **제거됨**. 전략은 Execution이 Phase별로 자동 결정한다.
 
-```python
-class PlanGenerationTrace(BaseModel):
-    """Planning 3단계 생성 프로세스 추적 — planning/validator.py V3"""
-    # Step 1: macro plan (큰 단위 계획)
-    macro_plan: Dict[str, Any] = Field(default_factory=dict)
-    # { input: Intent요약, output: list[str] 큰 단위, duration_ms: int }
+### 7.3 Plan 생성 3-stage (Planning 내부)
 
-    # Step 2: Todo 분해
-    todo_decomposition: Dict[str, Any] = Field(default_factory=dict)
-    # { input: "N개 큰 단위 + ToolRegistry 카탈로그",
-    #   output: "TodoItem N개", duration_ms: int }
-
-    # Step 3: validator 검증 (4단계)
-    validation: Dict[str, Any] = Field(default_factory=dict)
-    # { structural: bool,    # 모든 Todo에 id/tool/params 존재
-    #   tool_validity: bool, # tool이 카탈로그에 존재
-    #   dag: bool,           # 순환 의존성 없음
-    #   logical_order: bool, # 수집→전처리→분석→보고서 순서
-    #   retries: int,        # 재생성 횟수 (0~2)
-    #   failure_reasons: list[str],
-    #   duration_ms: int }
-
-    # Todo별 Tool 선정 근거 (LLM이 제공)
-    tool_selection_reason: Dict[str, str] = Field(default_factory=dict)
-    # { todo_id: "선택 근거 자연어" }
+```
+StructuredQuery
+    │
+    ▼ Stage 1: team_selector       (prompts/planning_stage1_team.yaml)
+    │   입력: SQ + Team 요약
+    │   출력: teams_selected
+    │
+    ▼ Stage 2: agent_selector      (prompts/planning_stage2_agent.yaml)
+    │   입력: SQ + 선택 팀의 Agent 목록
+    │   출력: agents_selected
+    │
+    ▼ Stage 3: todo_builder        (prompts/planning_stage3_todo.yaml)
+    │   입력: SQ + 선택 Agent의 Tool 상세
+    │   출력: todos + dependency_graph
+    │   ★ preprocessing 체인: format_normalizer → text_preprocessor 필수
+    │
+    ▼ validate_dag() (코드 검증)
+    │   구조 / Tool 존재 / DAG 순환 / 논리 순서
+    │
+    ▼
+Plan
 ```
 
-> **Planning V3 검증 4단계 (planning/validator.py):**
-> 1. **구조 검증** — id/tool/tool_params 필수 필드 존재
-> 2. **Tool 유효성** — tool 이름이 Tool 카탈로그에 존재
-> 3. **DAG** — depends_on 순환 없음 + 유효 todo_id 참조
-> 4. **논리 순서** — 전처리 Todo가 수집 Todo 뒤에, 분석이 전처리 뒤에, 보고서/이미지가 분석 뒤에
->
-> **재생성 루프:** 구조/DAG 실패 → Step 2로 돌아가 재생성 (최대 2회). 초과 시 `error` 기록 후 중단.
+> ⚠️ **PlanGenerationTrace(Stage 1/2/3 중간 산출물 저장) 모델은 v2 코드에 미구현**. 3 stage 각각의 출력은 LLM 호출 직후 사용되고 Plan 내부에 보존되지 않는다. Sprint 14/15에서 학습 데이터 축적 용도로 도입 예정.
 
 ---
 
 ## 8. Execution Models
 
-### 8.1 ExecutionResult — POC
+### 8.1 TodoResult
+
+```python
+# backend/app/dream_agent/schemas/execution_result.py
+class TodoResult(BaseModel):
+    todo_id: str
+    task_type: str
+    tool: str | None = None
+    agent: str | None = None
+    status: TodoStatus
+    data: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+    is_mock: bool = False              # stub Tool 여부
+    started_at: float                  # unix timestamp
+    ended_at: float
+    duration_ms: float
+```
+
+### 8.2 ExecutionResult
 
 ```python
 class ExecutionResult(BaseModel):
-    """Tool 실행 결과"""
-    success: bool
-    data: Dict[str, Any] = Field(default_factory=dict)
-    error: Optional[str] = None
-
-    todo_id: str
-    tool: PocTool
-    started_at: datetime
-    completed_at: datetime
-    execution_time_ms: float = 0.0
-
-    # 중간 미리보기용 요약
-    preview_data: Optional[Dict[str, Any]] = None  # FE에 보여줄 결과 일부
+    plan_id: str = ""
+    todos: dict[str, TodoResult] = Field(default_factory=dict)   # todo_id → result
+    phase_timings: list[dict[str, Any]] = Field(default_factory=list)
+    total_duration_ms: float = 0.0
+    overall_status: TodoStatus = TodoStatus.COMPLETED
+    halted_at: str | None = None       # halt 발생 시 todo_id
+    halt_reason: str | None = None
 ```
 
-### 8.2 ExecutionContext — POC
+> v1의 `execution_results`(복수형, todo_id → dict)는 v2에서 **`execution_result`(단수)의 `todos` 필드**로 대체되었다.
+
+### 8.3 ExecutionContext
 
 ```python
+# backend/app/dream_agent/models/execution.py
 class ExecutionContext(BaseModel):
-    """Tool 실행 시 전달되는 컨텍스트
-
-    client_id/user_id/session_memory는 AgentState에서 주입된다.
-    Cognitive/Planning/Response Layer에도 동일한 컨텍스트가 전달된다.
-    """
+    """Tool 호출 시 주입되는 컨텍스트"""
     session_id: str
     plan_id: str
-    client_id: Optional[str] = None      # ★ Optional로 완화 — 익명 실행 허용
-    user_id: Optional[str] = None        # ★ Optional로 완화 — 익명 실행 허용
+    client_id: Optional[str] = None
+    user_id: Optional[str] = None
     language: str = "ko"
-    previous_results: Dict[str, Any] = Field(default_factory=dict)
-    session_memory: Dict[str, Any] = Field(default_factory=dict)  # ★ SessionMemory dict
+    previous_results: dict[str, Any] = Field(default_factory=dict)
+    session_memory: dict[str, Any] = Field(default_factory=dict)
+    collected_data: Optional[dict[str, Any]] = None
+    preprocessed_data: Optional[dict[str, Any]] = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 ```
 
-> **필드 변경 사항:**
-> - `client_id`: `str` → `Optional[str]` (익명/테스트 실행 시 None 허용)
-> - `user_id`: `str` → `Optional[str]`
-> - `session_memory`: `Optional[Dict]` → `Dict` (default factory, None 방지)
+### 8.4 ExecutionProgress — HITL PM 영속화 (Sprint 12)
+
+```python
+# backend/app/dream_agent/workflow_managers/hitl_manager/manager.py
+@dataclass
+class ExecutionProgress:
+    """PM(hitl_manager)이 관리하는 Phase별 진행 상태.
+    AgentState.execution_progress에 직렬화되어 Checkpoint 영속."""
+    session_id: str
+    plan: dict                                       # 현재 유효 Plan (수정 가능)
+    phases: list[list[str]]                          # build_phases() 결과
+    current_phase: int = 0
+    completed_todos: dict[str, dict] = field(default_factory=dict)
+    status: str = "running"                          # running | paused | completed | cancelled
+    paused_at_phase: Optional[int] = None
+```
+
+### 8.5 HITLManager 메서드 — 실제 코드 기준
+
+`backend/app/dream_agent/workflow_managers/hitl_manager/manager.py`의 `HITLManager` 클래스는 **HITL 요청 관리 메서드**와 **Execution PM 메서드**를 모두 제공한다.
+
+**HITL 요청 관리**:
+| 메서드 | 역할 |
+|--------|------|
+| `create_request(session_id, request_type, message, data, options, timeout_sec)` | HITLRequest 생성 |
+| `wait_for_response(request_id, timeout_sec)` | 사용자 응답 대기 (async) |
+| `submit_response(request_id, action, value, comment)` | 사용자 응답 제출 |
+| `get_pending_request(session_id)` | 대기 중 요청 조회 |
+| `cancel_request(request_id)` | 요청 취소 |
+| `cleanup(session_id)` | 세션 정리 |
+
+**Execution PM 제어 (ExecutionProgress 기반)**:
+| 메서드 | 역할 |
+|--------|------|
+| `create_progress(session_id, plan)` | Execution 시작 시 progress 생성 |
+| `restore_progress(session_id, saved)` | Checkpoint에서 복원 (서버 재시작) |
+| `get_progress(session_id)` | 현재 progress 조회 |
+| `get_completed(session_id)` | 완료된 todo_id 집합 |
+| `report_phase_complete(session_id, phase_results)` | Phase 결과 누적 |
+| `get_execution_result(session_id)` | 최종 ExecutionResult 조립 |
+| `get_progress_snapshot(session_id)` | interrupt payload용 스냅샷 |
+| `should_continue(session_id)` | `{"action": "continue" \| "pause" \| "cancel"}` 반환 |
+| `request_pause(session_id, reason)` | 사용자 pause 요청 |
+| `request_resume(session_id)` | 재개 요청 |
+| `request_cancel(session_id)` | 취소 요청 |
+| `is_paused(session_id)` | pause 상태 여부 |
+| `get_remaining_phases(session_id)` | 미완료 Phase 목록 |
+| `handle_todo_edit(session_id, todo_id, changes)` | Todo 수정 + cascade 무효화 |
+| `handle_todo_delete(session_id, todo_id)` | Todo 삭제 |
+| `handle_todo_add(session_id, new_todo)` | Todo 추가 |
+
+### 8.6 Execution Phase 빌드
+
+```python
+# backend/app/dream_agent/execution/executor.py
+def build_phases(plan: Plan) -> list[list[str]]:
+    """DAG → Phase 변환 (위상 정렬).
+    같은 Phase 안의 Todo는 asyncio.gather()로 병렬 실행."""
+
+async def execute_phase(
+    todos: list[PlannedTodo],
+    context: ExecutionContext,
+    previous_results: dict[str, TodoResult] | None = None,
+) -> list[TodoResult]:
+    """Phase 단위 병렬 실행. 실패 시 즉시 halt."""
+```
 
 ---
 
 ## 9. Step Preview Models
 
-### 9.1 StepPreview
+> ⚠️ **Sprint 15 예정 — 현재 미구현**.
+> 현재 Execution이 발송하는 이벤트는 `todo_start` / `todo_complete` / `progress` 3종이며, 각 Tool 완료 직후의 **상세 미리보기(StepPreview)는 향후 도입 예정**이다.
+
+### 9.1 StepPreview (계획)
 
 ```python
 class StepPreview(BaseModel):
-    """단계별 중간 미리보기 — 각 Tool 완료 시 FE에 전송
-
-    Tool이 완료될 때마다 결과의 일부를 FE에 보여준다.
-    예: naver_collector 완료 → 수집된 데이터 건수 + 샘플 3건
-    예: keyword_extractor 완료 → 추출된 상위 키워드 10개
-    예: ad_image_generator 완료 → 생성된 이미지 URL
-    """
     todo_id: str
-    tool: str                    # PocTool 값
-    group: str                   # Tool 그룹 ("수집", "전처리", "ML" 등)
-    step_index: int              # 전체 Plan에서 몇 번째 단계인지 (0-based)
-    total_steps: int             # 전체 단계 수
-
-    preview_type: str            # "data_sample" | "statistics" | "image" | "text" | "chart"
-    title: str                   # 미리보기 제목 ("네이버 데이터 수집 완료")
-    summary: str                 # 한 줄 요약 ("142건 수집, 최근 30일")
-    data: Dict[str, Any] = Field(default_factory=dict)  # 미리보기 데이터
-
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    tool: str
+    group: str                  # "수집"/"전처리"/"ML" 등
+    step_index: int
+    total_steps: int
+    preview_type: str           # "data_sample"/"statistics"/"image"/"text"/"chart"
+    title: str
+    summary: str
+    data: dict = Field(default_factory=dict)
+    created_at: datetime
 ```
 
-### 9.2 Tool별 미리보기 데이터 규격
+### 9.2 Tool별 preview_type 예상 규격
 
 | Tool | preview_type | data 구조 |
 |------|-------------|-----------|
-| `naver_collector` | `data_sample` | `{ count: 142, sample: [{title, url, date}...], period: "30d" }` |
-| `youtube_collector` | `data_sample` | `{ count: 89, sample: [{title, channel, views}...] }` |
-| `naver_ads_collector` | `statistics` | `{ campaigns: 5, total_spend: 4200000, avg_cpc: 580 }` |
-| `meta_ads_collector` | `statistics` | `{ campaigns: 3, total_spend: 2100000, avg_ctr: 0.038 }` |
-| `keyword_extractor` | `text` | `{ keywords: ["CPC", "전환율", ...], count: 15 }` |
-| `trend_detector` | `chart` | `{ trends: [{keyword, direction, score}...] }` |
-| `insight_extractor` | `text` | `{ insights: ["CPC 급등 원인은...", ...], count: 3 }` |
-| `ml_analysis_reporter` | `text` | `{ report_summary: "...", sections: 4 }` |
-| `pdf_converter` | `text` | `{ file_url: "/api/v1/files/...", file_size_kb: 1240 }` |
-| `ad_prompt_generator` | `text` | `{ prompts: ["여름 쿨링 제품...", ...], count: 3 }` |
-| `ad_image_generator` | `image` | `{ images: [{url, width, height}...], count: 2 }` |
-| `slogan_generator` | `text` | `{ slogans: ["시원한 여름, 쿨링펫", ...], count: 5 }` |
-| `storyboard_planner` | `text` | `{ scenes: [{scene_num, description, duration}...] }` |
+| `naver_collector` | `data_sample` | `{count, sample[], period}` |
+| `keyword_extractor` | `text` | `{keywords[], count}` |
+| `sentiment_analyzer` | `chart` | `{distribution, items_sample[]}` |
+| `insight_extractor` | `text` | `{insights[], count}` |
+| `report_writer` | `text` | `{report_summary, sections}` |
+| (Sprint 15) `ad_image_generator` | `image` | `{images[{url,w,h}], count}` |
 
 ---
 
 ## 10. Response Models
 
-### 10.1 ResponsePayload — POC
+### 10.1 ResponsePayload
 
 ```python
+# backend/app/dream_agent/schemas/response_payload.py
+class ResponseFormat(str, Enum):
+    TEXT  = "text"
+    PDF   = "pdf"
+    IMAGE = "image"
+    CHART = "chart"
+    VIDEO = "video"
+    MIXED = "mixed"
+    ERROR = "error"
+
+class Attachment(BaseModel):
+    kind: str                  # "pdf" | "image" | "chart" | "video" | "link"
+    path: Optional[str] = None
+    url: Optional[str] = None
+    caption: Optional[str] = None
+    meta: dict = Field(default_factory=dict)
+
 class ResponsePayload(BaseModel):
-    """최종 응답"""
-    format: str = "text"        # "text" | "image" | "pdf" | "mixed"
+    format: ResponseFormat
     text: str
-    summary: str = ""
-    attachments: List[Dict[str, Any]] = Field(default_factory=list)
-    step_previews: List[str] = Field(default_factory=list)  # StepPreview ID 목록 (FE 참조용)
+    summary: Optional[str] = None
+    next_actions: list[str] = Field(default_factory=list)
+    attachments: list[Attachment] = Field(default_factory=list)
+    meta: dict = Field(default_factory=dict)   # tools_used, completed_todos, total_duration_ms
+    error: Optional[str] = None                # format=ERROR 시
 ```
+
+### 10.2 정직성 원칙
+
+Response는 Execution 데이터 품질 이슈를 사용자에게 숨기지 않는다:
+- Tool 실행 성공 + 데이터 공백 → "데이터가 수집되지 않아 분석 불가"
+- 일부 todo만 completed → 부분 결과 + 실패 Tool 명시
+- 가짜 데이터 생성 금지
 
 ---
 
 ## 11. HITL Models
 
-### 11.1 HITLRequest — POC
+### 11.1 HITLRequest
 
 ```python
+# backend/app/dream_agent/workflow_managers/hitl_manager/manager.py
 class HITLRequest(BaseModel):
-    """HITL 요청 — POC: budget_review 제거, severity 기반 큐잉
-
-    멀티세션 환경에서 여러 세션의 HITL 요청이 동시에 발생할 수 있다.
-    priority 기반으로 큐잉하여 urgent가 먼저 AE에게 표시된다.
-
-    ⚠ 직렬화: model_dump(by_alias=True) 필수
-    """
-    model_config = ConfigDict(populate_by_name=True)
-
-    id: str = Field(
-        default_factory=lambda: str(uuid.uuid4()),
-        serialization_alias="request_id",
-    )
-    client_id: str
-    session_id: str        # 어떤 채팅방에서 발생했는지
-    user_id: str                # AE 식별
-    type: HITLRequestType
-    priority: HITLPriority = HITLPriority.MEDIUM
-    status: str = "pending"
-
-    title: str
-    description: str = ""
-
-    data: Dict[str, Any] = Field(default_factory=dict)
-    options: List[str] = Field(default_factory=list)
-
-    wait_minutes: int = Field(default=5, ge=1, le=30)
-    requested_at: datetime = Field(default_factory=datetime.utcnow)
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
+    request_type: HITLRequestType
+    message: str
+    data: dict = Field(default_factory=dict)      # Plan 또는 progress
+    options: list[str] = Field(default_factory=list)
+    timeout_sec: int = 300
+    status: str = "pending"                        # pending | resolved | timeout
+    created_at: datetime
     resolved_at: Optional[datetime] = None
-    resolved_by: Optional[str] = None
-
-    @computed_field
-    @property
-    def timeout_at(self) -> datetime:
-        return self.requested_at + timedelta(minutes=self.wait_minutes)
 ```
 
-### 11.2 HITL 멀티세션 큐잉 규칙
-
-```
-AE가 채팅 3개를 동시에 실행 중:
-  채팅 A: plan_review (priority=medium)
-  채팅 B: approval (priority=urgent) — 비용 관련
-  채팅 C: clarification (priority=low)
-
-큐잉 순서: B(urgent) → A(medium) → C(low)
-FE에서 HITL 모달은 priority 순으로 표시.
-같은 priority면 requested_at 순 (먼저 요청된 것 우선).
-```
-
-### 11.3 HITLResponse — POC
+### 11.2 HITLResponse
 
 ```python
 class HITLResponse(BaseModel):
-    hitl_request_id: str
-    session_id: str
-    action: Literal["approve", "reject", "skip", "modify"]
+    request_id: str
+    action: str                 # "approve" | "reject" | "skip" | "modify"
     value: Optional[Any] = None
     comment: Optional[str] = None
-    responded_at: datetime = Field(default_factory=datetime.utcnow)
+    responded_at: datetime
 ```
+
+### 11.3 interrupt payload 구조 (실제 구현)
+
+**Plan 승인** (Planning 후):
+```python
+# planning_stage.py
+interrupt({
+    "type": "plan_review",
+    "plan": plan_dict,
+    "message": f"{len(plan.todos)}개 Todo 실행 계획이 생성되었습니다.",
+})
+```
+
+**Execution Pause** (Phase 사이):
+```python
+# execution_stage.py
+interrupt({
+    "type": "execution_pause",
+    "progress": hitl.get_progress_snapshot(session_id),
+})
+```
+
+> **자동 우회 (Sprint 12)**: cognitive/planning 중 사용자가 pause를 누르면 `plan_review`를 자동 approve하고, 다음 Phase 직전 `execution_pause`로 멈춘다.
+
+### 11.4 Cascade 무효화 (Todo 수정 시)
+
+```python
+@dataclass
+class CascadeResult:
+    invalidated_todos: list[str]    # 결과 폐기 대상
+    preserved_todos: list[str]      # 유지 대상
+    restart_from: str               # 재실행 시작점
+```
+
+`todo_manager.calculate_cascade(plan, edited_todo_id)` 호출로 downstream BFS 수행.
+
+> ⚠️ **Sprint 14 예정 — `approval` / `clarification` / `input` interrupt 타입**.
+> 현재 interrupt는 2종(`plan_review`/`execution_pause`)만 구현되어 있으며, 개별 Todo 승인·명확화·사용자 입력 요청은 Sprint 14에서 확장된다.
 
 ---
 
-## 12. AgentState — POC
-
-> Graph State 명세서(v1.1) 기준. client_id/user_id/session_memory를 State에 포함한다.
+## 12. AgentState
 
 ```python
-from typing import TypedDict, Annotated, Optional
+# backend/app/dream_agent/states/agent_state.py
+from typing import TypedDict, Optional, Any
 
 class AgentState(TypedDict, total=False):
-    """POC AgentState — 멀티세션 환경
+    """LangGraph 전역 상태 (total=False — 모든 필드 optional).
+    각 레이어가 자신의 필드만 업데이트하고 Command로 hand-off."""
 
-    각 채팅 세션마다 독립적인 AgentState가 생성된다.
-    client_id/user_id/session_memory는 State에 포함되며,
-    ExecutionContext 생성 시 그대로 전달된다.
-    """
-
-    # ─── Session ───
-    session_id: str              # 채팅방 UUID (chat_sessions.id)
-    client_id: Optional[str]     # ★ 광고주 UUID (None 허용 — 익명 실행)
-    user_id: Optional[str]       # ★ AE UUID (None 허용 — 익명 실행)
+    # ─── 입력 ───
     user_input: str
-    language: str                # "ko" | "en" | "ja"
+    language: str
+    session_id: str             # Sprint 13 이후 turn_id alias, Sprint 13 재설계에서
+                                # user_id/conversation_id/turn_id/conversation_history로 확장 예정
 
-    # ─── Layer Results ───
-    cognitive_result: dict       # CognitiveOutput.model_dump()
-    planning_result: dict
-    execution_results: Annotated[dict, results_reducer]
-    response_result: dict
+    # ─── Cognitive 산출 ───
+    structured_query: dict[str, Any]     # StructuredQuery.model_dump()
 
-    # ─── Plan & Todos ───
-    plan: dict
-    todos: Annotated[list, todo_reducer]
+    # ─── Planning 산출 ───
+    plan: dict[str, Any]                 # Plan.model_dump()
 
-    # ─── Control ───
-    error: Optional[str]         # 시스템 에러 전용
+    # ─── Execution 산출 ───
+    execution_result: dict[str, Any]     # ExecutionResult.model_dump()
+    execution_progress: dict[str, Any]   # ExecutionProgress (dataclass) — Pause/Resume 영속화
 
-    # ─── HITL ───
-    hitl_pending: Optional[dict]
+    # ─── Response 산출 ───
+    response: dict[str, Any]             # ResponsePayload.model_dump()
 
-    # ─── Trace ───
-    trace: Annotated[list, trace_reducer]
-
-    # ─── Memory ───
-    session_memory: dict         # ★ 단기 메모리 (대화/중간결과) — default {}
-    memory_context: Optional[dict]  # 장기 기억 요약 주입 (Cognitive 참조용)
+    # ─── 횡단 ───
+    error: Optional[str]                 # 시스템 에러 (halt 트리거)
+    trace: list[dict[str, Any]]          # 실행 로그 (append-only, 보조)
+    hitl_pending: Optional[dict[str, Any]]   # interrupt payload 임시 보관 (graph_state.tasks에서 추출)
 ```
 
-### 12.0 create_initial_state() — POC
+### 12.1 Reader/Writer 매트릭스 (v2)
+
+| 필드 | cognitive | planning | execution | response | hitl_manager | 비고 |
+|------|:-:|:-:|:-:|:-:|:-:|------|
+| `user_input` | R | - | - | - | - | Cognitive만 |
+| `language` | R | - | - | R | - | |
+| `session_id` | R | R | R | R | R | 전 레이어 |
+| `structured_query` | **W** | R | R (context) | R | - | |
+| `plan` | - | **W** | R | R | R/W | HITL 수정 시 갱신 |
+| `execution_result` | - | - | **W** | R | R | |
+| `execution_progress` | - | - | R | - | **R/W** | PM 관리 |
+| `response` | - | - | - | **W** | - | |
+| `error` | W | W | W | W | W | 모든 레이어 |
+| `trace` | W | W | W | W | - | |
+| `hitl_pending` | - | (interrupt) | (interrupt) | - | R | graph_state.tasks에서 추출 |
+
+> v2 코드는 **Reducer 없이 기본 dict 병합**만 사용한다. v1의 `todo_reducer`/`results_reducer`/`trace_reducer`는 Sprint 13/15에서 재도입 여부 재평가.
+
+### 12.2 초기 State
+
+LangGraph `astream()`에 dict를 직접 전달한다 (헬퍼 함수 없음):
 
 ```python
-def create_initial_state(
-    session_id: str,
-    user_input: str,
-    language: str = "ko",
-    *,
-    client_id: Optional[str] = None,    # ★ 신규 파라미터
-    user_id: Optional[str] = None,      # ★ 신규 파라미터
-    session_memory: Optional[dict] = None,
-    memory_context: Optional[dict] = None,
-) -> AgentState:
-    """AgentState 초기 생성 — client_id/user_id 주입 지원"""
-    return AgentState(
-        session_id=session_id,
-        client_id=client_id,
-        user_id=user_id,
-        user_input=user_input,
-        language=language,
-        cognitive_result={},
-        planning_result={},
-        execution_results={},
-        response_result={},
-        plan={},
-        todos=[],
-        error=None,
-        hitl_pending=None,
-        trace=[],
-        session_memory=session_memory or {},
-        memory_context=memory_context,
-    )
-```
-
-### 12.1 hitl_pending 최소 구조
-
-```python
-# Agent 트리거
-{
-    "hitl_type": "agent_trigger",
-    "request_id": "hitl_uuid_001",   # DB 조회 키
-    "todo_id": "todo_005",
-    "trigger": "plan_review",
-    "question": "실행 계획을 검토해주세요",
-    "options": ["approve", "modify", "reject"],
+# backend/api_v2/ws_agent.py
+initial_state = {
+    "session_id": thread_id,
+    "user_input": query,
+    "language": "ko",
 }
+config = {"configurable": {"thread_id": thread_id}}
+
+async for chunk in agent.astream(initial_state, config=config):
+    ...
 ```
+
+> v1의 `create_initial_state()` 헬퍼는 **v2에서 제거됨**.
+
+### 12.3 Sprint 13 예정 필드 (Session/Thread 재설계)
+
+| 필드 | 타입 | 용도 |
+|------|------|------|
+| `user_id` | `str` | 멀티 유저 식별 (현재 `"demo"`) |
+| `conversation_id` | `str` | 채팅방 단위 (UI 1개 = 1 conversation) |
+| `turn_id` | `str` | 쿼리 단위 (대화 안의 1턴) |
+| `conversation_history` | `list[dict]` | Cognitive 주입용 최근 N턴 요약 (Sprint 15 MemoryManager가 채움) |
+| `history_limit` | `int` | `DEFAULT_HISTORY_LIMIT=3` 기본 |
+
+도입 시 `thread_id = f"{conversation_id}_{turn_id}"`로 LangGraph Checkpointer 호출.
 
 ---
 
-## 13. Reducers — POC
+## 13. Reducers
+
+v2 코드는 **Reducer를 사용하지 않는다** — TypedDict `total=False` + 기본 dict 병합 방식. 각 레이어가 자기 필드만 `update`에 담아 Command로 반환한다.
 
 ```python
-def todo_reducer(existing: list, updates: list) -> list:
-    """Todo 병합 — POC: failed도 final"""
-    existing_map = {t["id"]: t for t in existing}
-    final_statuses = {"completed", "failed", "skipped", "cancelled"}
-
-    for update in updates:
-        todo_id = update["id"]
-        if todo_id in existing_map:
-            if existing_map[todo_id].get("status") not in final_statuses:
-                existing_map[todo_id] = update
-        else:
-            existing_map[todo_id] = update
-
-    result = list(existing_map.values())
-    result.sort(key=lambda t: t.get("priority", 5))
-    return result
-
-
-def _deep_merge(base: dict, override: dict) -> dict:
-    result = {**base}
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
-def results_reducer(existing: dict, new: dict) -> dict:
-    """실행 결과 병합 — 재귀적 딕셔너리 병합"""
-    return _deep_merge(existing, new)
-
-
-MAX_TRACE_ENTRIES = 200  # POC: 500 → 200으로 축소
-
-def trace_reducer(existing: list, new: list) -> list:
-    combined = existing + new
-    if len(combined) > MAX_TRACE_ENTRIES:
-        combined = combined[-MAX_TRACE_ENTRIES:]
-    return combined
+# 예: cognitive_stage의 반환
+return Command(
+    update={"structured_query": sq.model_dump()},
+    goto="planning",
+)
 ```
+
+> ⚠️ v1의 `todo_reducer` / `results_reducer` / `trace_reducer`는 v2에서 제거됨. Execution이 `execution_result.todos`를 한 번에 완성하여 쓰므로 병합 규칙이 불필요하다.
+> Sprint 13/15에서 멀티 턴 누적이 필요해지면 재도입 여부 재평가.
 
 ---
 
 ## 14. Validation Rules
 
-### 14.1 비즈니스 규칙
+### 14.1 비즈니스 규칙 (현재 Settings 기반)
 
-| 규칙 | 값 | 카운트 기준 | 에러 코드 |
-|------|---|-------------|----------|
-| **AE당 채팅방 최대 개수** | **10개** | `chat_sessions` 테이블에서 해당 user_id의 **삭제되지 않은 모든 행** (status 무관 — created/running/paused/completed/failed/cancelled 전부 포함) | `CHAT_SESSION_LIMIT_EXCEEDED` |
-| 메시지 길이 | 1~10,000자 | — | `VALIDATION_INVALID_INPUT` |
-| HITL 타임아웃 | 1~30분 | — | `HITL_TIMEOUT` |
+POC 계약에서 핵심 제어 값. 전체 Settings 필드 목록은 `backend/app/core/config.py`의 `Settings` 클래스 참조 (아래 외에도 `SESSION_TIMEOUT_SEC`, `SESSION_MAX_TURNS`, `HITL_MAX_RETRIES`, `EXECUTION_MAX_RETRIES`, `LOG_LEVEL`, `LOG_FORMAT`, `CORS_ORIGINS` 등 추가 필드가 있다).
 
-> **채팅방 제한 정책 (POC):**
-> - 11번째 채팅방 생성 요청 시 즉시 거부 (자동 삭제 없음 — LRU 미적용)
-> - 사용자가 기존 채팅방을 명시적으로 DELETE한 후 새로 생성해야 함
-> - 동시 생성 race condition 방지: DB 트랜잭션 내에서 SELECT FOR UPDATE 또는
->   `UNIQUE (user_id, slot_index)` 제약으로 atomic하게 처리
+| 규칙 | 값 | 필드 |
+|------|---|------|
+| 사용자당 동시 실행 쿼리 | 3 | `MAX_CONCURRENT_TURNS_PER_USER` |
+| 사용자당 WebSocket 연결 | 5 | `MAX_WS_CONNECTIONS_PER_USER` |
+| 대화 히스토리 기본/최대 | 3 / 10 | `DEFAULT_HISTORY_LIMIT` / `MAX_HISTORY_LIMIT` |
+| 채팅방 제목 길이 | 15 | `TITLE_MAX_LENGTH` |
+| 기본 사용자 | `"demo"` | `DEFAULT_USER_ID` |
+| 제목 생성 소스 | `"first_query"` | `TITLE_SOURCE` |
+| HITL 타임아웃 (초) | 300 | `HITL_TIMEOUT_SEC` |
+| Execution 타임아웃 (초) | 300 | `EXECUTION_TIMEOUT_SEC` |
+| Execution 최대 병렬 | 5 | `EXECUTION_MAX_PARALLEL` |
 
-### 14.2 Pydantic 검증
+> ⚠️ **Sprint 15 예정**: 채팅방(conversation) 수 제한, 메시지 길이 제한, session 소유권 검증 등 ChatSession 관련 규칙은 SessionMemory/ChatSession 도입 시 확정.
+
+### 14.2 WebSocket 요청 검증 (현재)
 
 ```python
-class AgentRunRequestSchema(BaseModel):
-    """POC API 요청 검증"""
-    message: str
-    session_id: str         # 어떤 채팅방에서 실행하는지
-    language: str = "ko"
-
-    @field_validator("message")
-    @classmethod
-    def validate_message(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("message cannot be empty")
-        if len(v) > 10000:
-            raise ValueError("message exceeds 10000 characters")
-        return v
-
-    @field_validator("session_id")
-    @classmethod
-    def validate_session_id(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not v:
-            raise ValueError("session_id cannot be empty")
-        import re
-        pattern = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-        if not re.match(pattern, v):
-            raise ValueError("session_id must be UUID format")
-        return v
-
-    @field_validator("language")
-    @classmethod
-    def validate_language(cls, v: str) -> str:
-        if v not in ("ko", "en", "ja"):
-            raise ValueError("language must be 'ko', 'en', or 'ja'")
-        return v
+# backend/api_v2/ws_agent.py — query 메시지 수신 시
+{
+    "type": "query",
+    "text": str,              # 사용자 입력 (빈 문자열 방지 필요)
+    "thread_id": Optional[str],   # 없으면 자동 생성
+}
 ```
+
+현재 명시적 Pydantic 검증 레이어는 없고, WS 핸들러가 dict 형식만 확인한다. Sprint 13/14에서 `AgentRunRequest` Pydantic 스키마 도입 예정.
 
 ---
 
-## ERD 추가 필요 테이블
+## ERD 확장 계획 (Sprint 15)
 
 ```sql
--- 장기 기억 테이블 (신규)
+-- 대화 단위 (채팅방)
+Table conversations {
+  id uuid [pk]
+  user_id uuid
+  client_id uuid
+  title text
+  status text
+  created_at timestamp
+  last_active_at timestamp
+}
+
+-- 쿼리 단위 (1 턴)
+Table turns {
+  id uuid [pk]
+  conversation_id uuid [ref: > conversations.id]
+  thread_id text       -- LangGraph Checkpointer key = f"{conversation_id}_{id}"
+  user_input text
+  response jsonb
+  created_at timestamp
+}
+
+-- 장기 기억
 Table long_term_memories {
   id uuid [pk]
-  user_id uuid [ref: > users.id]
-  client_id uuid [ref: > clients.id]
-  source_session_id uuid [ref: > chat_sessions.id]
+  user_id uuid
+  client_id uuid
+  source_conversation_id uuid [ref: > conversations.id]
   summary text
   key_insights jsonb
   tools_used jsonb
@@ -1359,29 +1256,28 @@ Table long_term_memories {
 
 ## datetime 규칙
 
-> 본 문서의 코드 예시에서 `datetime.utcnow()`를 사용하고 있으나,
-> Python 3.12+에서 deprecated이므로 실제 구현 시 `datetime.now(timezone.utc)`를 사용한다.
-> ```python
-> from datetime import datetime, timezone
-> # ❌ datetime.utcnow()          — deprecated
-> # ✅ datetime.now(timezone.utc)  — 권장
-> ```
+본 문서의 코드 예시에서 `datetime.utcnow()`를 사용하는 경우, 실제 구현 시 Python 3.12+ 권장 방식을 따른다.
+
+```python
+from datetime import datetime, timezone
+# ❌ datetime.utcnow()          — deprecated in 3.12
+# ✅ datetime.now(timezone.utc)  — 권장
+```
 
 ---
 
 ## Related Documents
 
-- [DATA_MODELS.md](DATA_MODELS.md) — Full 스펙 (v3.2)
-- [INTERFACE_CONTRACT_poc.md](INTERFACE_CONTRACT_poc.md) — POC API 계약
-- [WEBSOCKET_PROTOCOL_poc.md](WEBSOCKET_PROTOCOL_poc.md) — POC WebSocket 프로토콜
-- [Graph State 명세서](../main_gratph_state_명세서_260401.md) — AgentState 기준
-- [ERD v2](../ADALLPIN_ERD_v2.md) — DB 스키마
-- [MOCK_DATA_SPEC_poc.md](MOCK_DATA_SPEC_poc.md) — POC Mock 데이터 스키마 (블루밤글로우 4채널 RAW, 정규화 매핑, KPI 공식 등)
-- [data/mock/mock_data_description.md](../../data/mock/mock_data_description.md) — **블루밍글로우 Mock CSV 13종 인벤토리** (company_info, products, campaigns, creatives, channel_performance, daily_performance, conversion_funnel, ab_tests, budget_allocation, keyword_performance, retention, review_trends)
+- [INTERFACE_CONTRACT_poc.md](INTERFACE_CONTRACT_poc.md) — POC API/Layer 계약 (v2.0)
+- [WEBSOCKET_PROTOCOL_poc.md](WEBSOCKET_PROTOCOL_poc.md) — POC WebSocket 프로토콜 (v2.0)
+- [system_architecture_spec_v1.5.md](system_architecture_spec_v1.5.md) — 4-Layer 아키텍처 (실제 v1.7)
+- [main_graph_state_spec_v1.2.md](main_graph_state_spec_v1.2.md) — AgentState 명세 (실제 v1.4)
+- [execution_agent_function_list_v0.4.md](execution_agent_function_list_v0.4.md) — 에이전트/Tool 기능 목록 (실제 v0.6)
+- [data/mock/mock_data_description.md](../../data/mock/mock_data_description.md) — 블루밍글로우 Mock CSV 13종
 
 ---
 
-*Last Updated: 2026-04-22 | Version 1.3 — §3.3/3.4 Tool I/O Pydantic 도메인 타입(10종) 신설, Intent에 category(15종)/normalized_input 추가, CognitiveOutput에 validator/재분류/clarification_rule_id 추가, §7.2 PlanGenerationTrace 신설(Planning V3 3단계 + 4종 검증), data/mock CSV 참조 추가*
+*Last Updated: 2026-04-22 | Version 2.0 — v2 아키텍처 전면 재작성 (StructuredQuery/Plan/ExecutionResult/ResponsePayload 기반). v1 Intent/CognitiveOutput/cognitive_result 등 legacy 정의 전부 삭제. 미구현 기능은 ⚠️ Sprint 예정으로 인라인 표시.*
 
 ---
 
@@ -1391,5 +1287,7 @@ Table long_term_memories {
 |------|------|-----------|
 | 1.0 | 2026-04-06 | POC 초판. 멀티채팅세션, 메모리, 미리보기, 멀티플렉싱 WS |
 | 1.1 | 2026-04-10 | Agent 7종 재편, Tool 34종 확장, mock 데이터 스키마 참조 |
-| 1.2 | 2026-04-22 | ExecutionStrategy: FAN_OUT/CYCLIC/SWARM 추가 (SWARM=의사결정 실험 도구, MVP 제거 예정, Execution은 SEQUENTIAL 폴백). TodoItem: `agent` 필드 추가, `layer`/`retry_count`/`max_retries` 제거, `with_error()` 재시도 로직 삭제. Plan: `strategy` 필드 제거, `get_todos_by_layer()` 제거, `get_todo_statistics()`에서 ml_todos/biz_todos 키 제거. ExecutionContext: `client_id`/`user_id` Optional 완화, `session_memory` default factory. AgentState: `client_id`/`user_id`/`session_memory` 필드 추가. `create_initial_state()` 시그니처에 `client_id`/`user_id` 파라미터 추가. |
-| 1.3 | 2026-04-22 | **Cognitive V3 / Planning V3 / Tool I/O 타입 반영 (4/11·4/14 패치).** (1) §3.3 **Tool I/O Pydantic 도메인 타입 10종** 신규 — `Review`/`NormalizedReview`/`CleanedText`/`SentimentItem`/`SentimentDistribution`(합=100 검증)/`KeywordItem`/`Insight`/`ChannelPerformance`/`Creative` + `Sentiment`·`Importance` Literal. §3.4 Tool → 도메인 타입 매핑 8종. (2) §5.1 Intent에 `category`(15종 도메인 특화), `normalized_input`(은어 7/용어 12 정규화) 추가. 은어/용어/엔티티 10종 명시. (3) §5.2 CognitiveOutput에 `reclassification_count`(≤2), `validation_passed`, `validation_failures`, `clarification_rule_id` 추가. cognitive/validator 3종 검증, clarifier 모호성 규칙 7개 명시. 모호 시 goto=response(Planning 스킵) 라우팅 규칙. (4) §7.2 `PlanGenerationTrace` 신설 — Planning V3 3단계(macro→todo→validator) + 검증 4단계(구조/Tool/DAG/논리순서) + 재생성 루프(최대 2회). (5) Related Documents에 `data/mock/mock_data_description.md` 참조 추가. |
+| 1.2 | 2026-04-22 | ExecutionStrategy FAN_OUT/CYCLIC/SWARM 추가. TodoItem.agent 필드 추가, layer/retry 제거. Plan.strategy 필드 제거. ExecutionContext client_id/user_id Optional 완화. AgentState client_id/user_id/session_memory 추가. |
+| 1.3 | 2026-04-22 | Cognitive V3 / Planning V3 / Tool I/O 타입 반영 — 도메인 타입 10종 신설, Intent.category(15종)/normalized_input 추가, CognitiveOutput에 validator 메타, PlanGenerationTrace 신설. |
+| **2.0.1** | **2026-04-22** | **v2.0 코드 정합성 정정**. (1) §2.6 TodoStatus를 2곳 병존으로 명시 — `models/enums.py` 8종(TodoItem 전환용) vs `schemas/execution_result.py` 5종(TodoResult 반환용). (2) §2.7a SessionStatus / §2.7b IntentDomain/IntentCategory(v1 잔재) / §2.7c ToolCategory/ToolParameterType 섹션 신설. (3) §2.8 HITLRequestType enum을 4종(`PLAN_REVIEW`/`APPROVAL`/`CLARIFICATION`/`INPUT`)으로 정정. `execution_pause`는 enum이 아닌 interrupt payload 전용 문자열임을 명시. (4) §3.2 Tool 카탈로그 경로를 실제 디렉터리 구조(`preprocessing/data_normalization/`, `preprocessing/text_cleaning/`, `analysis/ml/`, `analysis/llm/`, `shared/summary_generator.yaml`)로 정정. (5) §3.3 ToolRegistry에 `get_names()` 메서드 추가. (6) §3.4 도메인 타입을 실제 `models/domain.py`와 1:1 일치 — `Review`는 review_id/rating/date/product_name 등 15필드, `NormalizedReview.channel` 필수, `CleanedText.text_id`, `SentimentItem` 4필드(text_id/text/sentiment/confidence), `KeywordItem.count`(frequency 아님)/`rank` Optional, `Insight.evidence` 단일 Optional[str], `ChannelPerformance`에 cost_krw/cpa/revenue_krw, `Creative` 23필드 반영. (7) §8.5 HITLManager 메서드를 실제 코드 21개로 확장 — HITL 요청 관리 6종(create_request/wait_for_response/submit_response/get_pending_request/cancel_request/cleanup) + PM 제어 15종(create/restore_progress, get_progress, get_completed, report_phase_complete, get_execution_result, get_progress_snapshot, should_continue, request_pause/resume/cancel, is_paused, get_remaining_phases, handle_todo_edit/delete/add). (8) §14.1 Settings에 기본값 + 전체 필드는 config.py 참조 주석 추가. |
+| **2.0** | **2026-04-22** | **v2 아키텍처 전면 재작성 (Breaking).** 코드와 1:1 매핑이 목표. **삭제**: Intent, CognitiveOutput, Category 15종, create_initial_state, v1 AgentState 필드(cognitive_result/planning_result/execution_results/response_result/todos/memory_context/session_memory), todo_reducer/results_reducer/trace_reducer. **신규/교체**: StructuredQuery(targets/goal/tasks/meta) 전면 도입, TaskType 17종/GoalType/OutputFormat/Depth/Source enum, PlannedTodo와 TodoItem 구분, Plan 실제 필드(dependency_graph/versions/changes/mermaid_diagram), ExecutionResult 단수형(todos dict/phase_timings/overall_status), ExecutionProgress(Sprint 12 HITL PM 영속화), ResponsePayload 실제 필드(ResponseFormat enum 7종/Attachment/next_actions), interrupt 2종(plan_review/execution_pause)만 구현 명시, AgentState 실제 구조(user_input/language/session_id/structured_query/plan/execution_result/execution_progress/response/error/trace/hitl_pending). **⚠️ Sprint 예정 인라인 표시**: ChatSession/ChatMessage/SessionMemory/LongTermMemory (Sprint 15), StepPreview (Sprint 15), approval/clarification/input interrupt (Sprint 14), PlanGenerationTrace (Sprint 14~), Tool 34종 중 8개만 실구현 나머지 stub. Related Docs에 system_architecture / main_graph_state / execution_agent_function_list 링크 추가. |
